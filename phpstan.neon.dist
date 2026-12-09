@@ -1,0 +1,10 @@
+includes:
+	- vendor/szepeviktor/phpstan-wordpress/extension.neon
+
+parameters:
+	level: 6
+	paths:
+		- hooksmith.php
+		- includes
+	bootstrapFiles:
+		- tests/phpstan-bootstrap.php

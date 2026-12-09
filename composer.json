@@ -1,0 +1,30 @@
+{
+    "name": "hooksmith/hooksmith",
+    "type": "wordpress-plugin",
+    "license": "GPL-2.0-or-later",
+    "authors": [
+        {
+            "name": "nusratnova5",
+            "email": "108441511+nusratnova5@users.noreply.github.com"
+        }
+    ],
+    "config": {
+        "allow-plugins": {
+            "dealerdirect/phpcodesniffer-composer-installer": true
+        }
+    },
+    "require-dev": {
+        "wp-phpunit/wp-phpunit": "^7.2",
+        "yoast/phpunit-polyfills": "^4",
+        "phpunit/phpunit": "^12.5",
+        "wp-coding-standards/wpcs": "^3",
+        "szepeviktor/phpstan-wordpress": "^2",
+        "dealerdirect/phpcodesniffer-composer-installer": "^1.2"
+    },
+    "scripts": {
+        "test": "phpunit",
+        "lint": "phpcs",
+        "stan": "phpstan analyse --memory-limit=1G"
+    },
+    "version": "0.1.0"
+}
