@@ -1,0 +1,458 @@
+<?php
+/**
+ * REST API: hooksmith/v1.
+ *
+ * @package Hooksmith
+ */
+
+namespace Hooksmith;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+/**
+ * REST routes for the admin app.
+ */
+final class Rest {
+
+	const NS = 'hooksmith/v1';
+
+	/**
+	 * Largest snippet, in bytes.
+	 */
+	const MAX_CODE_BYTES = 1048576;
+
+	/**
+	 * Register the routes.
+	 */
+	public static function register(): void {
+		$can = array( self::class, 'can_manage' );
+
+		register_rest_route(
+			self::NS,
+			'/snippets',
+			array(
+				array(
+					'methods'             => \WP_REST_Server::READABLE,
+					'callback'            => array( self::class, 'list_snippets' ),
+					'permission_callback' => $can,
+				),
+				array(
+					'methods'             => \WP_REST_Server::CREATABLE,
+					'callback'            => array( self::class, 'create_snippet' ),
+					'permission_callback' => $can,
+					'args'                => self::snippet_args(),
+				),
+			)
+		);
+
+		register_rest_route(
+			self::NS,
+			'/snippets/(?P<id>\d+)',
+			array(
+				'args' => array(
+					'id' => array( 'type' => 'integer' ),
+				),
+				array(
+					'methods'             => \WP_REST_Server::READABLE,
+					'callback'            => array( self::class, 'get_snippet' ),
+					'permission_callback' => $can,
+				),
+				array(
+					'methods'             => \WP_REST_Server::EDITABLE,
+					'callback'            => array( self::class, 'update_snippet' ),
+					'permission_callback' => $can,
+					'args'                => self::snippet_args(),
+				),
+				array(
+					'methods'             => \WP_REST_Server::DELETABLE,
+					'callback'            => array( self::class, 'delete_snippet' ),
+					'permission_callback' => $can,
+				),
+			)
+		);
+
+		register_rest_route(
+			self::NS,
+			'/safe-mode-key',
+			array(
+				'methods'             => \WP_REST_Server::CREATABLE,
+				'callback'            => array( self::class, 'regenerate_key' ),
+				'permission_callback' => $can,
+			)
+		);
+	}
+
+	/**
+	 * Permission check for every route.
+	 */
+	public static function can_manage(): bool {
+		return current_user_can( capability() );
+	}
+
+	/**
+	 * GET /snippets.
+	 */
+	public static function list_snippets(): \WP_REST_Response {
+		$rows = Store::all();
+		return new \WP_REST_Response(
+			array_map(
+				static function ( array $row ): array {
+					return self::prepare( $row, false );
+				},
+				$rows
+			)
+		);
+	}
+
+	/**
+	 * POST /snippets.
+	 *
+	 * @param \WP_REST_Request<array<string,mixed>> $request Request.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	public static function create_snippet( \WP_REST_Request $request ) {
+		$row = self::save( null, self::params( $request ) );
+		return is_wp_error( $row ) ? $row : new \WP_REST_Response( self::prepare( $row, true ), 201 );
+	}
+
+	/**
+	 * GET /snippets/{id}.
+	 *
+	 * @param \WP_REST_Request<array<string,mixed>> $request Request.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	public static function get_snippet( \WP_REST_Request $request ) {
+		$row = Store::get( (int) $request['id'] );
+		return $row ? new \WP_REST_Response( self::prepare( $row, true ) ) : self::not_found();
+	}
+
+	/**
+	 * PUT /snippets/{id}.
+	 *
+	 * @param \WP_REST_Request<array<string,mixed>> $request Request.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	public static function update_snippet( \WP_REST_Request $request ) {
+		$existing = Store::get( (int) $request['id'] );
+		if ( ! $existing ) {
+			return self::not_found();
+		}
+		$row = self::save( $existing, self::params( $request ) );
+		return is_wp_error( $row ) ? $row : new \WP_REST_Response( self::prepare( $row, true ) );
+	}
+
+	/**
+	 * DELETE /snippets/{id}.
+	 *
+	 * @param \WP_REST_Request<array<string,mixed>> $request Request.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	public static function delete_snippet( \WP_REST_Request $request ) {
+		$row = Store::get( (int) $request['id'] );
+		if ( ! $row ) {
+			return self::not_found();
+		}
+		Store::delete( $row['id'] );
+		Compiler::remove( $row['id'], (string) $row['file_hash'] );
+		Store::rebuild_manifest();
+		return new \WP_REST_Response(
+			array(
+				'deleted' => true,
+				'id'      => $row['id'],
+			)
+		);
+	}
+
+	/**
+	 * POST /safe-mode-key: replace the Safe Mode key.
+	 */
+	public static function regenerate_key(): \WP_REST_Response {
+		update_option( 'hksm_safe_mode_key', wp_generate_password( 32, false ), false );
+		return new \WP_REST_Response( array( 'url' => Runner::safe_mode_url() ) );
+	}
+
+	/**
+	 * Shape a row for the API.
+	 *
+	 * @param array<string,mixed> $row      Store row.
+	 * @param bool                $with_code Include the code.
+	 * @return array<string,mixed>
+	 */
+	public static function prepare( array $row, bool $with_code ): array {
+		$out = array(
+			'id'          => (int) $row['id'],
+			'title'       => (string) $row['title'],
+			'description' => (string) $row['description'],
+			'type'        => (string) $row['type'],
+			'placements'  => $row['placements'],
+			'enabled'     => (bool) $row['enabled'],
+			'error'       => '' === (string) $row['error_message'] ? null : array(
+				'message' => (string) $row['error_message'],
+				'line'    => (int) $row['error_line'],
+				'at'      => (string) $row['error_at'],
+			),
+			'updated_at'  => (string) $row['updated_at'],
+		);
+		if ( $with_code ) {
+			$out['code'] = (string) $row['code'];
+		}
+		return $out;
+	}
+
+	/**
+	 * Validate, compile and store a snippet.
+	 *
+	 * @param array<string,mixed>|null $existing Current row, or null to create.
+	 * @param array<string,mixed>      $params   Validated request params.
+	 * @return array<string,mixed>|\WP_Error Saved row.
+	 */
+	public static function save( ?array $existing, array $params ) {
+		$fields = array( 'title', 'description', 'type', 'code', 'placements', 'enabled' );
+		$base   = $existing ? array_intersect_key( $existing, array_flip( $fields ) ) : array(
+			'title'       => '',
+			'description' => '',
+			'type'        => 'php',
+			'code'        => '',
+			'placements'  => null,
+			'enabled'     => true,
+		);
+		$data   = array_merge( $base, array_intersect_key( $params, array_flip( $fields ) ) );
+
+		if ( null === $data['placements'] ) {
+			$data['placements'] = array(
+				array(
+					'hook'      => 'php' === $data['type'] ? 'plugins_loaded' : 'wp_head',
+					'priority'  => 10,
+					'shortcode' => '',
+				),
+			);
+		}
+		$data['placements'] = self::normalize_placements( (array) $data['placements'] );
+
+		$valid = self::check_placements( $data['type'], $data['placements'], $existing ? (int) $existing['id'] : 0, (bool) $data['enabled'] );
+		if ( is_wp_error( $valid ) ) {
+			return $valid;
+		}
+
+		if ( ! empty( $params['enabled'] ) ) {
+			$data['error_message'] = '';
+			$data['error_line']    = 0;
+			$data['error_at']      = null;
+		}
+
+		if ( ! $existing ) {
+			$id = Store::insert( $data );
+			if ( ! $id ) {
+				return new \WP_Error( 'hksm_db_error', __( 'The snippet could not be saved.', 'hooksmith' ), array( 'status' => 500 ) );
+			}
+			$compiled = Compiler::compile( $id, $data['type'], $data['code'] );
+			if ( is_wp_error( $compiled ) ) {
+				Store::delete( $id );
+				return $compiled;
+			}
+			Store::update( $id, array( 'file_hash' => $compiled['hash'] ) );
+		} else {
+			$id       = (int) $existing['id'];
+			$old_hash = (string) $existing['file_hash'];
+			if ( $data['code'] !== $existing['code'] || $data['type'] !== $existing['type'] ) {
+				$compiled = Compiler::compile( $id, $data['type'], $data['code'] );
+				if ( is_wp_error( $compiled ) ) {
+					return $compiled;
+				}
+				$data['file_hash']     = $compiled['hash'];
+				$data['error_message'] = '';
+				$data['error_line']    = 0;
+				$data['error_at']      = null;
+			}
+			Store::update( $id, $data );
+			if ( isset( $data['file_hash'] ) && $data['file_hash'] !== $old_hash ) {
+				Compiler::remove( $id, $old_hash );
+			}
+		}
+
+		Store::rebuild_manifest();
+		$row = Store::get( $id );
+		return $row ? $row : self::not_found();
+	}
+
+	/**
+	 * Route args with JSON-schema validation.
+	 *
+	 * @return array<string,array<string,mixed>>
+	 */
+	private static function snippet_args(): array {
+		return array(
+			'title'       => array(
+				'type'              => 'string',
+				'maxLength'         => 255,
+				'validate_callback' => 'rest_validate_request_arg',
+				'sanitize_callback' => 'sanitize_text_field',
+			),
+			'description' => array(
+				'type'              => 'string',
+				'validate_callback' => 'rest_validate_request_arg',
+				'sanitize_callback' => 'sanitize_textarea_field',
+			),
+			'type'        => array(
+				'type' => 'string',
+				'enum' => array( 'php', 'css', 'js', 'html' ),
+			),
+			'code'        => array(
+				'type'              => 'string',
+				'validate_callback' => array( self::class, 'validate_code' ),
+			),
+			'placements'  => array(
+				'type'     => 'array',
+				'minItems' => 1,
+				'items'    => array(
+					'type'                 => 'object',
+					'additionalProperties' => false,
+					'required'             => array( 'hook' ),
+					'properties'           => array(
+						'hook'      => array(
+							'type'    => 'string',
+							'pattern' => '^(@root|@shortcode|[A-Za-z0-9_\-\/.]+)$',
+						),
+						'priority'  => array( 'type' => 'integer' ),
+						'shortcode' => array(
+							'type'    => 'string',
+							'pattern' => '^[a-z0-9_-]*$',
+						),
+					),
+				),
+			),
+			'enabled'     => array( 'type' => 'boolean' ),
+		);
+	}
+
+	/**
+	 * Code must be a string of at most MAX_CODE_BYTES bytes.
+	 *
+	 * @param mixed                                 $value   Value.
+	 * @param \WP_REST_Request<array<string,mixed>> $request Request.
+	 * @param string                                $param   Param name.
+	 * @return true|\WP_Error
+	 */
+	public static function validate_code( $value, \WP_REST_Request $request, string $param ) {
+		$valid = rest_validate_request_arg( $value, $request, $param );
+		if ( is_wp_error( $valid ) ) {
+			return $valid;
+		}
+		if ( strlen( (string) $value ) > self::MAX_CODE_BYTES ) {
+			return new \WP_Error(
+				'rest_invalid_param',
+				/* translators: %d: size limit in bytes. */
+				sprintf( __( 'Code is larger than %d bytes.', 'hooksmith' ), self::MAX_CODE_BYTES ),
+				array( 'status' => 400 )
+			);
+		}
+		return true;
+	}
+
+	/**
+	 * Only the params this request actually sent (partial updates).
+	 *
+	 * @param \WP_REST_Request<array<string,mixed>> $request Request.
+	 * @return array<string,mixed>
+	 */
+	private static function params( \WP_REST_Request $request ): array {
+		$params = array();
+		foreach ( array( 'title', 'description', 'type', 'code', 'placements', 'enabled' ) as $key ) {
+			if ( $request->has_param( $key ) ) {
+				$params[ $key ] = $request->get_param( $key );
+			}
+		}
+		return $params;
+	}
+
+	/**
+	 * Fill defaults and drop shortcode names that don't apply.
+	 *
+	 * @param array<int,mixed> $placements Placements.
+	 * @return array<int,array{hook:string,priority:int,shortcode:string}>
+	 */
+	private static function normalize_placements( array $placements ): array {
+		$out = array();
+		foreach ( $placements as $placement ) {
+			$placement = (array) $placement;
+			$hook      = (string) ( $placement['hook'] ?? '' );
+			$out[]     = array(
+				'hook'      => $hook,
+				'priority'  => (int) ( $placement['priority'] ?? 10 ),
+				'shortcode' => '@shortcode' === $hook ? (string) ( $placement['shortcode'] ?? '' ) : '',
+			);
+		}
+		return $out;
+	}
+
+	/**
+	 * Check placements fit the type, and shortcode names are free.
+	 *
+	 * @param string                                                     $type       Snippet type.
+	 * @param array<int,array{hook:string,priority:int,shortcode:string}> $placements Placements.
+	 * @param int                                                        $id         Snippet id (0 when creating).
+	 * @param bool                                                       $enabled    Whether the snippet will be enabled.
+	 * @return true|\WP_Error
+	 */
+	private static function check_placements( string $type, array $placements, int $id, bool $enabled ) {
+		$mine = array();
+		foreach ( $placements as $placement ) {
+			$hook = $placement['hook'];
+			if ( '@root' === $hook && 'php' !== $type ) {
+				return self::bad_placement( __( '"Root" is only available for PHP snippets.', 'hooksmith' ) );
+			}
+			if ( '@shortcode' === $hook ) {
+				if ( ! in_array( $type, array( 'php', 'html' ), true ) ) {
+					return self::bad_placement( __( 'Shortcodes are only available for PHP and HTML snippets.', 'hooksmith' ) );
+				}
+				if ( '' === $placement['shortcode'] ) {
+					return self::bad_placement( __( 'A shortcode placement needs a shortcode name.', 'hooksmith' ) );
+				}
+				$mine[] = $placement['shortcode'];
+			}
+		}
+
+		if ( ! $enabled || ! $mine ) {
+			return true;
+		}
+
+		foreach ( Store::all() as $row ) {
+			if ( $row['id'] === $id || ! $row['enabled'] ) {
+				continue;
+			}
+			foreach ( $row['placements'] as $placement ) {
+				if ( '@shortcode' === ( $placement['hook'] ?? '' ) && in_array( $placement['shortcode'] ?? '', $mine, true ) ) {
+					return new \WP_Error(
+						'hksm_shortcode_taken',
+						sprintf(
+							/* translators: 1: shortcode name, 2: snippet title. */
+							__( 'The shortcode [%1$s] is already used by the enabled snippet "%2$s".', 'hooksmith' ),
+							$placement['shortcode'],
+							$row['title']
+						),
+						array( 'status' => 400 )
+					);
+				}
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Placement error.
+	 *
+	 * @param string $message Message.
+	 */
+	private static function bad_placement( string $message ): \WP_Error {
+		return new \WP_Error( 'hksm_bad_placement', $message, array( 'status' => 400 ) );
+	}
+
+	/**
+	 * Not-found error.
+	 */
+	private static function not_found(): \WP_Error {
+		return new \WP_Error( 'hksm_not_found', __( 'Snippet not found.', 'hooksmith' ), array( 'status' => 404 ) );
+	}
+}

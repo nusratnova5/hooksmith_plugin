@@ -33,6 +33,7 @@ function capability(): string {
 require_once HKSM_DIR . 'includes/class-store.php';
 require_once HKSM_DIR . 'includes/class-compiler.php';
 require_once HKSM_DIR . 'includes/class-runner.php';
+require_once HKSM_DIR . 'includes/class-rest.php';
 
 /**
  * Set up the current site: table, Safe Mode key, manifest.
@@ -89,6 +90,7 @@ function on_fatal_args( $args, $error ): array {
 	return $args;
 }
 
+add_action( 'rest_api_init', array( Rest::class, 'register' ) );
 add_filter( 'wp_php_error_message', __NAMESPACE__ . '\on_fatal_message', 1, 2 );
 add_filter( 'wp_php_error_args', __NAMESPACE__ . '\on_fatal_args', 10, 2 );
 

@@ -24,7 +24,8 @@
     "scripts": {
         "test": "phpunit",
         "lint": "phpcs",
-        "stan": "phpstan analyse --memory-limit=1G"
+        "stan": "phpstan analyse --memory-limit=1G",
+        "test:ms": "phpunit -c phpunit-multisite.xml.dist"
     },
     "version": "0.1.0"
 }
