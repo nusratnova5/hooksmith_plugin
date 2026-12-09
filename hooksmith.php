@@ -8,6 +8,7 @@
  * License:           GPL-2.0-or-later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
  * Text Domain:       hooksmith
+ * Domain Path:       /languages
  *
  * @package Hooksmith
  */
@@ -139,7 +140,15 @@ function on_new_site( $site ): void {
 	restore_current_blog();
 }
 
+/**
+ * Load bundled translations (the plugin is not hosted on WordPress.org).
+ */
+function load_textdomain(): void {
+	load_plugin_textdomain( 'hooksmith', false, dirname( plugin_basename( HKSM_FILE ) ) . '/languages' );
+}
+
 register_activation_hook( HKSM_FILE, __NAMESPACE__ . '\activate' );
+add_action( 'init', __NAMESPACE__ . '\load_textdomain' );
 add_action( 'admin_init', __NAMESPACE__ . '\maybe_upgrade' );
 add_action( 'wp_initialize_site', __NAMESPACE__ . '\on_new_site', 20 );
 add_action( 'rest_api_init', array( Rest::class, 'register' ) );

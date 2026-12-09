@@ -245,6 +245,15 @@ class Test_Runner extends HKSM_TestCase {
 		$this->assertFalse( Runner::is_safe_mode() );
 	}
 
+	public function test_safe_mode_check_runs_no_query_on_normal_requests() {
+		global $wpdb;
+		wp_cache_delete( 'hksm_safe_mode_key', 'options' );
+		wp_cache_delete( 'notoptions', 'options' );
+		$q = $wpdb->num_queries;
+		$this->assertFalse( Runner::is_safe_mode() );
+		$this->assertSame( $q, $wpdb->num_queries );
+	}
+
 	public function test_safe_mode_url_contains_key() {
 		$this->assertStringContainsString( 'hksm_safe_mode=' . get_option( 'hksm_safe_mode_key' ), Runner::safe_mode_url() );
 	}

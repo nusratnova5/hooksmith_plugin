@@ -75,12 +75,16 @@ final class Runner {
 			return true;
 		}
 
+		// The key is not autoloaded: read it only when the request carries the query arg or cookie, so normal requests run no query.
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- The secret key is the credential; no user is logged in yet.
+		if ( ! isset( $_GET['hksm_safe_mode'] ) && ! isset( $_COOKIE['hksm_safe_mode'] ) ) {
+			return false;
+		}
 		$key = (string) get_option( 'hksm_safe_mode_key', '' );
 		if ( '' === $key ) {
 			return false;
 		}
 
-		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- The secret key is the credential; no user is logged in yet.
 		if ( isset( $_GET['hksm_safe_mode'] ) ) {
 			$given = sanitize_text_field( wp_unslash( $_GET['hksm_safe_mode'] ) );
 			if ( 'off' === $given ) {
