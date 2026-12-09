@@ -155,6 +155,7 @@ final class Compiler {
 				return self::write_failed();
 			}
 			self::invalidate( $tmp );
+			self::invalidate( self::path( $file ) );
 		} finally {
 			self::$compiling = null;
 		}
@@ -188,6 +189,13 @@ final class Compiler {
 	}
 
 	/**
+	 * Whether a temp file is being syntax-checked right now.
+	 */
+	public static function is_compiling(): bool {
+		return null !== self::$compiling;
+	}
+
+	/**
 	 * Message for a fatal error that happened while syntax-checking a save, or null.
 	 *
 	 * @param array<string,mixed> $error Error from error_get_last() or the fatal handler.
@@ -196,8 +204,8 @@ final class Compiler {
 		if ( null === self::$compiling ) {
 			return null;
 		}
+		// $compiling stays set: the request is ending, and on_fatal_args() still needs to see it.
 		self::discard( self::$compiling['tmp'] );
-		self::$compiling = null;
 
 		return sprintf(
 			/* translators: 1: PHP error message, 2: line number in the editor. */
