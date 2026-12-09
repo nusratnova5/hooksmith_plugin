@@ -200,6 +200,18 @@ final class Store {
 	}
 
 	/**
+	 * Add the snippets table to the tables dropped with a deleted site.
+	 *
+	 * @param string[] $tables Table names.
+	 * @return string[]
+	 */
+	public static function drop_tables( $tables ): array {
+		$tables   = (array) $tables;
+		$tables[] = self::table();
+		return $tables;
+	}
+
+	/**
 	 * Rebuild the autoloaded manifest: enabled snippets with a compiled file, in run order.
 	 */
 	public static function rebuild_manifest(): void {

@@ -11,9 +11,15 @@ use Hooksmith\Store;
 class Test_Runner extends HKSM_TestCase {
 
 	public function tear_down() {
-		unset( $_GET['hksm_safe_mode'], $_COOKIE['hksm_safe_mode'], $_GET['rest_route'], $_GET['page'] );
+		unset( $_GET['hksm_safe_mode'], $_COOKIE['hksm_safe_mode'], $_GET['rest_route'], $_POST['rest_route'], $_GET['page'] );
 		$_SERVER['REQUEST_URI'] = '';
+		$this->set_compiling( null );
 		parent::tear_down();
+	}
+
+	private function set_compiling( ?array $value ): void {
+		$prop = new ReflectionProperty( \Hooksmith\Compiler::class, 'compiling' );
+		$prop->setValue( null, $value );
 	}
 
 	private function on( string $hook, int $priority = 10, string $shortcode = '' ): array {
@@ -180,7 +186,7 @@ class Test_Runner extends HKSM_TestCase {
 			},
 			array()
 		);
-		$this->assertTrue( $handled );
+		$this->assertSame( $id, $handled );
 		$row = Store::get( $id );
 		$this->assertFalse( $row['enabled'] );
 		$this->assertSame( 1, $row['error_line'] );
@@ -189,7 +195,7 @@ class Test_Runner extends HKSM_TestCase {
 	}
 
 	public function test_handle_fatal_ignores_when_no_snippet_running() {
-		$this->assertFalse( Runner::handle_fatal( array( 'type' => E_ERROR, 'message' => 'm', 'file' => 'x', 'line' => 5 ) ) );
+		$this->assertNull( Runner::handle_fatal( array( 'type' => E_ERROR, 'message' => 'm', 'file' => 'x', 'line' => 5 ) ) );
 	}
 
 	public function test_handle_fatal_ignores_non_fatal_types() {
@@ -203,7 +209,7 @@ class Test_Runner extends HKSM_TestCase {
 			},
 			array()
 		);
-		$this->assertFalse( $handled );
+		$this->assertNull( $handled );
 		$this->assertTrue( Store::get( $id )['enabled'] );
 	}
 
@@ -282,6 +288,94 @@ class Test_Runner extends HKSM_TestCase {
 		$_SERVER['REQUEST_URI'] = '/hello?page=hooksmith';
 		$_GET['page']           = 'hooksmith';
 		$this->assertFalse( Runner::is_own_request() );
+	}
+
+	public function test_filter_placements_keep_the_filtered_value() {
+		$this->make_snippet( array( 'code' => 'echo "";', 'placements' => $this->on( 'hksm_f1' ) ) );
+		$this->make_snippet( array( 'type' => 'html', 'code' => '<i>h</i>', 'placements' => $this->on( 'hksm_f2' ) ) );
+		$this->make_snippet( array( 'type' => 'css', 'code' => 'a{}', 'placements' => $this->on( 'hksm_f3' ) ) );
+		Runner::run( Store::manifest() );
+		ob_start();
+		$this->assertSame( 'v1', apply_filters( 'hksm_f1', 'v1', 'extra' ) );
+		$this->assertSame( 'v2', apply_filters( 'hksm_f2', 'v2' ) );
+		$this->assertSame( 'v3', apply_filters( 'hksm_f3', 'v3' ) );
+		ob_end_clean();
+	}
+
+	public function test_current_is_set_while_including_a_file() {
+		$content = "<?php\n\$GLOBALS['hksm_seen'] = \\Hooksmith\\Runner::current();\nreturn '';\n";
+		$hash    = hash( 'sha256', $content );
+		\Hooksmith\Compiler::ensure_dir();
+		file_put_contents( \Hooksmith\Compiler::path( \Hooksmith\Compiler::filename( 77, $hash ) ), $content );
+		Runner::run( array( array( 'id' => 77, 'type' => 'css', 'placements' => $this->on( 'hksm_unused' ), 'hash' => $hash ) ) );
+		$this->assertSame( 77, $GLOBALS['hksm_seen'] );
+		$this->assertNull( Runner::current() );
+	}
+
+	public function test_handle_fatal_attributes_snippet_file_without_marker() {
+		$id = $this->make_snippet( array( 'code' => "\nadd_filter('hksm_cb', function () { return 1; });", 'placements' => $this->on( 'hksm_t11' ) ) );
+		$path = $this->snippet_path( $id );
+		$this->assertSame( $id, Runner::handle_fatal( array( 'type' => E_ERROR, 'message' => 'late', 'file' => $path, 'line' => 6 ) ) );
+		$row = Store::get( $id );
+		$this->assertFalse( $row['enabled'] );
+		$this->assertSame( 2, $row['error_line'] );
+		$this->assertNotContains( $id, wp_list_pluck( Store::manifest(), 'id' ) );
+	}
+
+	public function test_handle_fatal_ignores_unrelated_files_in_other_dirs() {
+		$this->assertNull( Runner::handle_fatal( array( 'type' => E_ERROR, 'message' => 'm', 'file' => '/tmp/5-0123456789ab.php', 'line' => 6 ) ) );
+	}
+
+	public function test_runtime_fatal_during_restore_is_attributed_not_reported_as_save() {
+		$id = $this->make_snippet( array( 'code' => 'echo 1;', 'placements' => $this->on( 'hksm_t12' ) ) );
+		$message = '';
+		$args    = array();
+		Runner::call(
+			$id,
+			function () use ( &$message, &$args ) {
+				$this->set_compiling( array( 'tmp' => '/nonexistent/x.tmp' ) );
+				$error   = array( 'type' => E_COMPILE_ERROR, 'message' => 'compile', 'file' => '/nonexistent/x.tmp', 'line' => 9 );
+				$message = \Hooksmith\on_fatal_message( '<p>critical</p>', $error );
+				$args    = \Hooksmith\on_fatal_args( array( 'response' => 500 ), $error );
+			},
+			array()
+		);
+		$this->assertStringContainsString( '#' . $id, $message );
+		$this->assertStringNotContainsString( 'could not be saved', $message );
+		$this->assertSame( 500, $args['response'] );
+		$this->assertFalse( Store::get( $id )['enabled'] );
+	}
+
+	public function test_admin_page_detected_without_pagenow() {
+		$pagenow = $GLOBALS['pagenow'] ?? null;
+		unset( $GLOBALS['pagenow'] );
+		set_current_screen( 'dashboard' );
+		$script                 = $_SERVER['SCRIPT_NAME'] ?? '';
+		$_SERVER['REQUEST_URI'] = '/wp-admin/admin.php?page=hooksmith';
+		$_GET['page']           = 'hooksmith';
+		try {
+			$_SERVER['SCRIPT_NAME'] = '/wp-admin/admin.php';
+			$this->assertTrue( Runner::is_own_request() );
+			$_SERVER['SCRIPT_NAME'] = '/wp-admin/admin-ajax.php';
+			$this->assertFalse( Runner::is_own_request() );
+		} finally {
+			$_SERVER['SCRIPT_NAME'] = $script;
+			$GLOBALS['pagenow']     = $pagenow;
+			set_current_screen( 'front' );
+		}
+	}
+
+	public function test_own_request_respects_post_rest_route_and_anchors_path() {
+		$_SERVER['REQUEST_URI'] = '/wp-json/hooksmith/v1/x';
+		$_POST['rest_route']    = '/wp/v2/users';
+		$this->assertFalse( Runner::is_own_request() );
+		$_POST['rest_route'] = '/hooksmith/v1/snippets';
+		$this->assertTrue( Runner::is_own_request() );
+		unset( $_POST['rest_route'] );
+		$_SERVER['REQUEST_URI'] = '/wp-json/wp/v2/templates/theme//wp-json/hooksmith/';
+		$this->assertFalse( Runner::is_own_request() );
+		$_SERVER['REQUEST_URI'] = '/index.php/wp-json/hooksmith/v1/snippets';
+		$this->assertTrue( Runner::is_own_request() );
 	}
 
 	public function test_run_adds_zero_queries() {

@@ -148,6 +148,10 @@ export default function App() {
 						<SnippetEditor
 							key={ `${ selected }-${ reload }` }
 							id={ selected === NEW ? 0 : selected }
+							listEnabled={
+								snippets.find( ( s ) => s.id === selected )
+									?.enabled
+							}
 							onDirtyChange={ onDirtyChange }
 							onSaved={ ( row ) => {
 								load();

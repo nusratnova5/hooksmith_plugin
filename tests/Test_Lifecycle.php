@@ -85,6 +85,10 @@ class Test_Lifecycle extends HKSM_TestCase {
 		restore_current_blog();
 	}
 
+	public function test_deleted_site_drops_snippets_table() {
+		$this->assertContains( Store::table(), apply_filters( 'wpmu_drop_tables', array(), get_current_blog_id() ) );
+	}
+
 	public function test_uninstall_removes_everything() {
 		$this->make_snippet( array( 'code' => 'echo 1;' ) );
 		update_option( 'hksm_restored', array( 1 ), false );

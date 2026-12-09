@@ -243,6 +243,11 @@ final class Rest {
 		}
 
 		if ( ! $existing ) {
+			// Check first: a compile error PHP cannot catch ends the request, and must not leave a row behind.
+			$checked = Compiler::check( $data['type'], $data['code'] );
+			if ( is_wp_error( $checked ) ) {
+				return $checked;
+			}
 			$id = Store::insert( $data );
 			if ( ! $id ) {
 				return new \WP_Error( 'hksm_db_error', __( 'The snippet could not be saved.', 'hooksmith' ), array( 'status' => 500 ) );
@@ -254,8 +259,7 @@ final class Rest {
 			}
 			Store::update( $id, array( 'file_hash' => $compiled['hash'] ) );
 		} else {
-			$id       = (int) $existing['id'];
-			$old_hash = (string) $existing['file_hash'];
+			$id = (int) $existing['id'];
 			if ( $data['code'] !== $existing['code'] || $data['type'] !== $existing['type'] ) {
 				$compiled = Compiler::compile( $id, $data['type'], $data['code'] );
 				if ( is_wp_error( $compiled ) ) {
@@ -267,12 +271,13 @@ final class Rest {
 				$data['error_at']      = null;
 			}
 			Store::update( $id, $data );
-			if ( isset( $data['file_hash'] ) && $data['file_hash'] !== $old_hash ) {
-				Compiler::remove( $id, $old_hash );
-			}
 		}
 
 		Store::rebuild_manifest();
+		// Only once the manifest points at the new file, so a concurrent request never meets a missing file.
+		if ( $existing && isset( $data['file_hash'] ) && $data['file_hash'] !== $existing['file_hash'] ) {
+			Compiler::remove( $id, (string) $existing['file_hash'] );
+		}
 		$row = Store::get( $id );
 		return $row ? $row : self::not_found();
 	}

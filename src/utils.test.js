@@ -5,6 +5,7 @@ import {
 	isDirty,
 	errorFromResponse,
 	presetsFor,
+	presetIndex,
 } from './utils';
 
 describe( 'defaultPlacements', () => {
@@ -79,5 +80,29 @@ describe( 'errorFromResponse', () => {
 	} );
 	it( 'defaults line to 0', () => {
 		expect( errorFromResponse( { message: 'Bad' } ).line ).toBe( 0 );
+	} );
+} );
+
+describe( 'presetIndex', () => {
+	const presets = presetsFor( 'php' );
+	const custom = presets.findIndex( ( p ) => p.hook === '@custom' );
+	const init = presets.findIndex( ( p ) => p.hook === 'init' );
+
+	it( 'matches a preset by hook', () => {
+		expect( presetIndex( presets, { hook: 'init', priority: 10 } ) ).toBe(
+			init
+		);
+	} );
+
+	it( 'stays on custom while a custom hook name matches a preset', () => {
+		expect(
+			presetIndex( presets, { hook: 'init', priority: 10 }, true )
+		).toBe( custom );
+	} );
+
+	it( 'falls back to custom for unknown hooks', () => {
+		expect(
+			presetIndex( presets, { hook: 'my_hook', priority: 10 } )
+		).toBe( custom );
 	} );
 } );

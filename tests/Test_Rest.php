@@ -97,6 +97,37 @@ class Test_Rest extends HKSM_TestCase {
 		$this->assertSame( array(), $this->snippet_files() );
 	}
 
+	public function test_create_with_syntax_error_inserts_nothing() {
+		global $wpdb;
+		$this->as_admin();
+		$inserts = 0;
+		$count   = static function ( $sql ) use ( &$inserts ) {
+			if ( 0 === stripos( ltrim( $sql ), 'INSERT INTO `' . Store::table() ) || 0 === stripos( ltrim( $sql ), 'INSERT INTO ' . Store::table() ) ) {
+				++$inserts;
+			}
+			return $sql;
+		};
+		add_filter( 'query', $count );
+		$this->assertSame( 422, $this->request( 'POST', '/snippets', array( 'code' => 'echo ;' ) )->get_status() );
+		remove_filter( 'query', $count );
+		$this->assertSame( 0, $inserts );
+	}
+
+	public function test_old_file_removed_only_after_manifest_rebuilt() {
+		$this->as_admin();
+		$id       = $this->make_snippet( array( 'code' => 'echo 1;' ) );
+		$old      = $this->snippet_path( $id );
+		$existed  = null;
+		$observer = static function () use ( $old, &$existed ) {
+			$existed = file_exists( $old );
+		};
+		add_action( 'update_option_hksm_manifest', $observer );
+		$this->request( 'PUT', '/snippets/' . $id, array( 'code' => 'echo 2;' ) );
+		remove_action( 'update_option_hksm_manifest', $observer );
+		$this->assertTrue( $existed );
+		$this->assertFileDoesNotExist( $old );
+	}
+
 	public function test_validation_400s() {
 		$this->as_admin();
 		$bad = array(

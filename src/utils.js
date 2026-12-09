@@ -103,6 +103,29 @@ export function presetsFor( type ) {
 }
 
 /**
+ * Index of the preset shown for a placement.
+ *
+ * @param {Array}   presets   Presets for the snippet type.
+ * @param {Object}  placement Placement.
+ * @param {boolean} custom    Whether the row is in "custom hook" mode, which a typed hook name must not leave.
+ * @return {number} Preset index.
+ */
+export function presetIndex( presets, placement, custom = false ) {
+	const customIndex = presets.findIndex( ( p ) => p.hook === '@custom' );
+	if ( custom ) {
+		return customIndex;
+	}
+	const exact = presets.findIndex(
+		( p ) => p.hook === placement.hook && p.priority === placement.priority
+	);
+	if ( exact !== -1 ) {
+		return exact;
+	}
+	const byHook = presets.findIndex( ( p ) => p.hook === placement.hook );
+	return byHook !== -1 ? byHook : customIndex;
+}
+
+/**
  * Default placements for a new snippet of a type.
  *
  * @param {string} type Snippet type.

@@ -128,42 +128,42 @@ final class Compiler {
 		$file = self::filename( $id, $hash );
 		$tmp  = self::path( $file ) . '.tmp';
 
-		if ( ! self::ensure_dir() || ! wp_is_writable( self::dir() ) || false === file_put_contents( $tmp, $content, LOCK_EX ) ) {
+		$written = self::write_checked( $tmp, $type, $content );
+		if ( is_wp_error( $written ) ) {
+			return $written;
+		}
+		if ( ! rename( $tmp, self::path( $file ) ) ) {
+			self::discard( $tmp );
 			return self::write_failed();
 		}
-
-		try {
-			if ( 'php' === $type ) {
-				self::$compiling = array( 'tmp' => $tmp );
-				try {
-					include $tmp;
-				} catch ( \CompileError $e ) {
-					self::discard( $tmp );
-					return new \WP_Error(
-						'hksm_syntax_error',
-						$e->getMessage(),
-						array(
-							'status' => 422,
-							'line'   => self::editor_line( $e->getLine() ),
-						)
-					);
-				}
-			}
-
-			if ( ! rename( $tmp, self::path( $file ) ) ) {
-				self::discard( $tmp );
-				return self::write_failed();
-			}
-			self::invalidate( $tmp );
-			self::invalidate( self::path( $file ) );
-		} finally {
-			self::$compiling = null;
-		}
+		self::invalidate( $tmp );
+		self::invalidate( self::path( $file ) );
 
 		return array(
 			'file' => $file,
 			'hash' => $hash,
 		);
+	}
+
+	/**
+	 * Validate a snippet without keeping a file, so a new snippet is checked before it gets a database row.
+	 *
+	 * @param string $type php|css|js|html.
+	 * @param string $code The code as typed.
+	 * @return true|\WP_Error
+	 */
+	public static function check( string $type, string $code ) {
+		$content = self::build( $type, $code );
+		if ( is_wp_error( $content ) ) {
+			return $content;
+		}
+		if ( 'php' !== $type ) {
+			return true;
+		}
+		$tmp     = self::path( 'check-' . wp_generate_password( 12, false ) . '.php.tmp' );
+		$written = self::write_checked( $tmp, $type, $content );
+		self::discard( $tmp );
+		return is_wp_error( $written ) ? $written : true;
 	}
 
 	/**
@@ -196,22 +196,30 @@ final class Compiler {
 	}
 
 	/**
-	 * Message for a fatal error that happened while syntax-checking a save, or null.
+	 * Error for a fatal that happened while syntax-checking a save (removing the temp file), or null.
 	 *
 	 * @param array<string,mixed> $error Error from error_get_last() or the fatal handler.
 	 */
-	public static function fatal_message( array $error ): ?string {
+	public static function fatal_error( array $error ): ?\WP_Error {
 		if ( null === self::$compiling ) {
 			return null;
 		}
 		// $compiling stays set: the request is ending, and on_fatal_args() still needs to see it.
 		self::discard( self::$compiling['tmp'] );
+		$line = self::editor_line( (int) ( $error['line'] ?? 0 ) );
 
-		return sprintf(
-			/* translators: 1: PHP error message, 2: line number in the editor. */
-			__( 'Snippet could not be saved: %1$s (line %2$d).', 'hooksmith' ),
-			(string) ( $error['message'] ?? '' ),
-			self::editor_line( (int) ( $error['line'] ?? 0 ) )
+		return new \WP_Error(
+			'hksm_syntax_error',
+			sprintf(
+				/* translators: 1: PHP error message, 2: line number in the editor. */
+				__( 'Snippet could not be saved: %1$s (line %2$d).', 'hooksmith' ),
+				(string) ( $error['message'] ?? '' ),
+				$line
+			),
+			array(
+				'status' => 422,
+				'line'   => $line,
+			)
 		);
 	}
 
@@ -275,6 +283,40 @@ final class Compiler {
 		}
 
 		return T_INLINE_HTML === $last || T_CLOSE_TAG === $last;
+	}
+
+	/**
+	 * Write a temp file and, for PHP, compile it by including it (the code only defines a closure).
+	 *
+	 * @param string $tmp     Temp file path.
+	 * @param string $type    php|css|js|html.
+	 * @param string $content Built file content.
+	 * @return true|\WP_Error
+	 */
+	private static function write_checked( string $tmp, string $type, string $content ) {
+		if ( ! self::ensure_dir() || ! wp_is_writable( self::dir() ) || false === file_put_contents( $tmp, $content, LOCK_EX ) ) {
+			return self::write_failed();
+		}
+		if ( 'php' !== $type ) {
+			return true;
+		}
+		self::$compiling = array( 'tmp' => $tmp );
+		try {
+			include $tmp;
+		} catch ( \CompileError $e ) {
+			self::discard( $tmp );
+			return new \WP_Error(
+				'hksm_syntax_error',
+				$e->getMessage(),
+				array(
+					'status' => 422,
+					'line'   => self::editor_line( $e->getLine() ),
+				)
+			);
+		} finally {
+			self::$compiling = null;
+		}
+		return true;
 	}
 
 	/**

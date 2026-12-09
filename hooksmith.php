@@ -50,22 +50,19 @@ function setup_site(): void {
 }
 
 /**
- * Inside WordPress's fatal error handler: report a failed save, or disable the snippet that caused the fatal.
+ * Inside WordPress's fatal error handler: disable the snippet that caused the fatal, or report a failed save.
+ * A running snippet wins: a save check can also run while a snippet is being restored.
  * Never reveals the Safe Mode key.
  *
  * @param string              $message HTML error message.
  * @param array<string,mixed> $error   Error from error_get_last().
  */
 function on_fatal_message( $message, $error ): string {
-	$error   = (array) $error;
-	$compile = Compiler::fatal_message( $error );
-	if ( null !== $compile ) {
-		return wp_is_json_request() ? $compile : '<p>' . esc_html( $compile ) . '</p>';
-	}
-
-	$id = Runner::current();
-	if ( null !== $id && Runner::handle_fatal( $error ) ) {
-		$message .= '<p>' . esc_html(
+	$error = (array) $error;
+	$id    = Runner::handle_fatal( $error );
+	if ( null !== $id ) {
+		Compiler::fatal_error( $error ); // Remove a temp file left by an interrupted restore.
+		return $message . '<p>' . esc_html(
 			sprintf(
 				/* translators: %d: snippet id. */
 				__( 'Hooksmith switched off snippet #%d because it caused this error. Reload the page.', 'hooksmith' ),
@@ -73,7 +70,37 @@ function on_fatal_message( $message, $error ): string {
 			)
 		) . '</p>';
 	}
-	return (string) $message;
+
+	$compile = Compiler::fatal_error( $error );
+	if ( null === $compile ) {
+		return (string) $message;
+	}
+	if ( wp_is_json_request() ) {
+		// Answer like any other REST error (with the editor line), instead of core's generic JSON.
+		send_error_json( $compile );
+		exit;
+	}
+	return '<p>' . esc_html( $compile->get_error_message() ) . '</p>';
+}
+
+/**
+ * Print a WP_Error as a REST-style JSON error.
+ *
+ * @param \WP_Error $error Error with a status in its data.
+ */
+function send_error_json( \WP_Error $error ): void {
+	$data = (array) $error->get_error_data();
+	if ( ! headers_sent() ) {
+		status_header( (int) ( $data['status'] ?? 500 ) );
+		header( 'Content-Type: application/json; charset=utf-8' );
+	}
+	echo wp_json_encode(
+		array(
+			'code'    => $error->get_error_code(),
+			'message' => $error->get_error_message(),
+			'data'    => $data,
+		)
+	);
 }
 
 /**
@@ -86,7 +113,7 @@ function on_fatal_message( $message, $error ): string {
 function on_fatal_args( $args, $error ): array {
 	unset( $error );
 	$args = (array) $args;
-	if ( Compiler::is_compiling() ) {
+	if ( Compiler::is_compiling() && null === Runner::current() ) {
 		$args['response'] = 422;
 	}
 	return $args;
@@ -152,6 +179,7 @@ add_action( 'init', __NAMESPACE__ . '\load_textdomain' );
 add_action( 'admin_init', __NAMESPACE__ . '\maybe_upgrade' );
 add_action( 'wp_initialize_site', __NAMESPACE__ . '\on_new_site', 20 );
 add_action( 'rest_api_init', array( Rest::class, 'register' ) );
+add_filter( 'wpmu_drop_tables', array( Store::class, 'drop_tables' ) );
 if ( is_admin() ) {
 	Admin::register();
 }

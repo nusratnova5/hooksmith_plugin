@@ -2,24 +2,14 @@
  * Placement rows: preset, custom hook, priority, shortcode.
  */
 import { __ } from '@wordpress/i18n';
+import { useState } from '@wordpress/element';
 import { Button, SelectControl, TextControl } from '@wordpress/components';
-import { presetsFor } from './utils';
-
-function presetIndex( presets, placement ) {
-	const exact = presets.findIndex(
-		( p ) => p.hook === placement.hook && p.priority === placement.priority
-	);
-	if ( exact !== -1 ) {
-		return exact;
-	}
-	const byHook = presets.findIndex( ( p ) => p.hook === placement.hook );
-	return byHook !== -1
-		? byHook
-		: presets.findIndex( ( p ) => p.hook === '@custom' );
-}
+import { presetIndex, presetsFor } from './utils';
 
 export default function PlacementsField( { type, value, onChange } ) {
 	const presets = presetsFor( type );
+	// Rows the user switched to "custom hook": typing a preset's hook name must not switch them back.
+	const [ customRows, setCustomRows ] = useState( [] );
 
 	const update = ( index, changes ) =>
 		onChange(
@@ -30,7 +20,11 @@ export default function PlacementsField( { type, value, onChange } ) {
 		<fieldset className="hksm-placements">
 			<legend>{ __( 'Placements', 'hooksmith' ) }</legend>
 			{ value.map( ( placement, index ) => {
-				const selected = presetIndex( presets, placement );
+				const selected = presetIndex(
+					presets,
+					placement,
+					customRows.includes( index )
+				);
 				const isCustom = presets[ selected ]?.hook === '@custom';
 				return (
 					<div className="hksm-placement" key={ index }>
@@ -45,6 +39,11 @@ export default function PlacementsField( { type, value, onChange } ) {
 							} ) ) }
 							onChange={ ( v ) => {
 								const preset = presets[ Number( v ) ];
+								setCustomRows( ( rows ) =>
+									preset.hook === '@custom'
+										? [ ...rows, index ]
+										: rows.filter( ( r ) => r !== index )
+								);
 								update( index, {
 									hook:
 										preset.hook === '@custom'
@@ -99,11 +98,18 @@ export default function PlacementsField( { type, value, onChange } ) {
 							icon="no-alt"
 							label={ __( 'Remove placement', 'hooksmith' ) }
 							disabled={ value.length < 2 }
-							onClick={ () =>
+							onClick={ () => {
+								setCustomRows( ( rows ) =>
+									rows
+										.filter( ( r ) => r !== index )
+										.map( ( r ) =>
+											r > index ? r - 1 : r
+										)
+								);
 								onChange(
 									value.filter( ( p, i ) => i !== index )
-								)
-							}
+								);
+							} }
 						/>
 					</div>
 				);

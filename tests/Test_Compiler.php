@@ -119,7 +119,31 @@ class Test_Compiler extends HKSM_TestCase {
 		$this->assertSame( 3, Compiler::editor_line( 7 ) );
 	}
 
-	public function test_fatal_message_only_while_compiling() {
-		$this->assertNull( Compiler::fatal_message( array( 'message' => 'm', 'line' => 9, 'file' => 'x', 'type' => E_COMPILE_ERROR ) ) );
+	public function test_fatal_error_only_while_compiling() {
+		$this->assertNull( Compiler::fatal_error( array( 'message' => 'm', 'line' => 9, 'file' => 'x', 'type' => E_COMPILE_ERROR ) ) );
+	}
+
+	public function test_fatal_error_while_compiling_has_editor_line_and_removes_tmp() {
+		Compiler::ensure_dir();
+		$tmp = Compiler::dir() . '/9-abc.php.tmp';
+		file_put_contents( $tmp, 'x' );
+		$prop = new ReflectionProperty( Compiler::class, 'compiling' );
+		$prop->setValue( null, array( 'tmp' => $tmp ) );
+		try {
+			$error = Compiler::fatal_error( array( 'message' => "'break' not in the 'loop' or 'switch' context", 'line' => 6, 'file' => $tmp, 'type' => E_COMPILE_ERROR ) );
+			$this->assertWPError( $error );
+			$this->assertSame( 'hksm_syntax_error', $error->get_error_code() );
+			$this->assertSame( 422, $error->get_error_data()['status'] );
+			$this->assertSame( 2, $error->get_error_data()['line'] );
+			$this->assertFileDoesNotExist( $tmp );
+		} finally {
+			$prop->setValue( null, null );
+		}
+	}
+
+	public function test_check_validates_without_writing_a_snippet_file() {
+		$this->assertTrue( Compiler::check( 'php', 'echo 1;' ) );
+		$this->assertSame( 'hksm_syntax_error', Compiler::check( 'php', 'echo ;' )->get_error_code() );
+		$this->assertSame( array( Compiler::dir() . '/index.php' ), glob( Compiler::dir() . '/*' ) );
 	}
 }

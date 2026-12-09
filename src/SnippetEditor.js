@@ -41,6 +41,7 @@ const EMPTY = {
 
 export default function SnippetEditor( {
 	id,
+	listEnabled,
 	onSaved,
 	onDeleted,
 	onDirtyChange,
@@ -62,6 +63,19 @@ export default function SnippetEditor( {
 			} )
 			.catch( ( err ) => setError( errorFromResponse( err ) ) );
 	}, [ id ] );
+
+	// A toggle in the list must not be undone by the next save of unsaved edits.
+	useEffect( () => {
+		if ( typeof listEnabled !== 'boolean' ) {
+			return;
+		}
+		const sync = ( row ) =>
+			row && row.enabled !== listEnabled
+				? { ...row, enabled: listEnabled }
+				: row;
+		setSaved( sync );
+		setDraft( sync );
+	}, [ listEnabled ] );
 
 	const dirty = draft ? isDirty( saved && toDraft( saved ), draft ) : false;
 
@@ -248,7 +262,7 @@ export default function SnippetEditor( {
 			/>
 
 			<div className="hksm-actions">
-				{ id && (
+				{ id > 0 && (
 					<Button
 						variant="tertiary"
 						isDestructive

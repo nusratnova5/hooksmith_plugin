@@ -124,21 +124,28 @@ final class Runner {
 	 * where snippets never run so a broken snippet cannot break the editor.
 	 */
 	public static function is_own_request(): bool {
-		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read-only routing check.
-		if ( isset( $_GET['rest_route'] ) ) {
-			// Mirrors WP::parse_request(): the query var wins over the pretty-permalink path.
-			return 0 === strpos( sanitize_text_field( wp_unslash( $_GET['rest_route'] ) ), '/hooksmith/' );
+		// phpcs:disable WordPress.Security.NonceVerification -- Read-only routing check.
+		// Mirrors WP::parse_request(): POST beats GET, and both beat the pretty-permalink path.
+		foreach ( array( $_POST, $_GET ) as $source ) {
+			if ( isset( $source['rest_route'] ) ) {
+				return 0 === strpos( sanitize_text_field( wp_unslash( $source['rest_route'] ) ), '/hooksmith/' );
+			}
 		}
 
 		$uri  = isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
 		$path = (string) wp_parse_url( $uri, PHP_URL_PATH );
-		if ( false !== strpos( $path, '/' . rest_get_url_prefix() . '/hooksmith/' ) ) {
-			return true;
+		$home = rtrim( (string) wp_parse_url( (string) get_option( 'home' ), PHP_URL_PATH ), '/' );
+		foreach ( array( '/', '/index.php/' ) as $front ) {
+			if ( 0 === strpos( $path, $home . $front . rest_get_url_prefix() . '/hooksmith/' ) ) {
+				return true;
+			}
 		}
 
+		// $pagenow is not set yet when plugins load, so look at the script itself.
+		$script = isset( $_SERVER['SCRIPT_NAME'] ) ? sanitize_text_field( wp_unslash( $_SERVER['SCRIPT_NAME'] ) ) : '';
 		return is_admin()
-			&& isset( $GLOBALS['pagenow'], $_GET['page'] )
-			&& 'admin.php' === $GLOBALS['pagenow']
+			&& 'admin.php' === basename( $script )
+			&& isset( $_GET['page'] )
 			&& 'hooksmith' === $_GET['page'];
 		// phpcs:enable
 	}
@@ -152,22 +159,10 @@ final class Runner {
 		$groups = array();
 
 		foreach ( $manifest as $entry ) {
-			$id   = (int) $entry['id'];
-			$type = (string) $entry['type'];
-			$path = Compiler::path( Compiler::filename( $id, (string) $entry['hash'] ) );
-
-			if ( ! is_file( $path ) || hash_file( 'sha256', $path ) !== $entry['hash'] ) {
-				$path = self::restore( $id );
-				if ( null === $path ) {
-					continue;
-				}
-			}
-			self::$paths[ $id ] = $path;
-
-			try {
-				$payload = include $path;
-			} catch ( \Throwable $e ) {
-				self::fail( $id, $e );
+			$id      = (int) $entry['id'];
+			$type    = (string) $entry['type'];
+			$payload = self::load( $id, Compiler::path( Compiler::filename( $id, (string) $entry['hash'] ) ), (string) $entry['hash'] );
+			if ( null === $payload ) {
 				continue;
 			}
 
@@ -190,14 +185,48 @@ final class Runner {
 				foreach ( $priorities as $priority => $codes ) {
 					add_action(
 						$hook,
-						static function () use ( $type, $hook, $priority, $codes ) {
+						static function ( $value = null ) use ( $type, $hook, $priority, $codes ) {
 							self::print_group( $type, $hook, $priority, $codes );
+							return $value; // Leave the value untouched when the hook is a filter.
 						},
 						$priority,
-						0
+						1
 					);
 				}
 			}
+		}
+	}
+
+	/**
+	 * Verify (restoring if needed) and include one compiled file, with the snippet marked as running
+	 * so a fatal error in it is attributed to it.
+	 *
+	 * @param int    $id   Snippet id.
+	 * @param string $path Expected compiled file.
+	 * @param string $hash Expected sha256.
+	 * @return mixed|null What the file returns, or null when it could not be loaded.
+	 */
+	private static function load( int $id, string $path, string $hash ) {
+		$previous      = self::$current;
+		self::$current = array(
+			'id'   => $id,
+			'path' => $path,
+		);
+		try {
+			if ( ! is_file( $path ) || hash_file( 'sha256', $path ) !== $hash ) {
+				$path = self::restore( $id );
+				if ( null === $path ) {
+					return null;
+				}
+				self::$current['path'] = $path;
+			}
+			self::$paths[ $id ] = $path;
+			return include $path;
+		} catch ( \Throwable $e ) {
+			self::fail( $id, $e );
+			return null;
+		} finally {
+			self::$current = $previous;
 		}
 	}
 
@@ -227,49 +256,51 @@ final class Runner {
 	}
 
 	/**
-	 * Disable the running snippet after a fatal error. Idempotent per request.
+	 * Disable the snippet behind a fatal error: the one running, or else the one whose file the error is in
+	 * (a closure the snippet registered can fail after it returned). Idempotent per request.
 	 *
 	 * @param array<string,mixed> $error Error from error_get_last() or WordPress's fatal handler.
+	 * @return int|null The disabled snippet's id, or null when the error is not a snippet's.
 	 */
-	public static function handle_fatal( array $error ): bool {
-		if ( self::$fatal_handled || null === self::$current || ! ( (int) ( $error['type'] ?? 0 ) & self::FATALS ) ) {
-			return false;
+	public static function handle_fatal( array $error ): ?int {
+		if ( self::$fatal_handled || ! ( (int) ( $error['type'] ?? 0 ) & self::FATALS ) ) {
+			return null;
+		}
+		$file = (string) ( $error['file'] ?? '' );
+		if ( null !== self::$current ) {
+			$id   = self::$current['id'];
+			$path = self::$current['path'];
+		} else {
+			$id   = self::snippet_of_file( $file );
+			$path = $file;
+		}
+		if ( null === $id ) {
+			return null;
 		}
 		self::$fatal_handled = true;
 
-		$id   = self::$current['id'];
-		$line = self::same_file( self::$current['path'], (string) ( $error['file'] ?? '' ) ) ? Compiler::editor_line( (int) ( $error['line'] ?? 0 ) ) : 0;
+		$line = self::same_file( $path, $file ) ? Compiler::editor_line( (int) ( $error['line'] ?? 0 ) ) : 0;
 		Store::record_error( $id, (string) ( $error['message'] ?? '' ), $line, true );
 		Store::rebuild_manifest();
-		return true;
+		return $id;
 	}
 
 	/**
-	 * Fallback when WordPress's fatal error handler is disabled.
+	 * Fallback when WordPress's fatal error handler did not run its filters (disabled, or skipped because output started).
 	 */
 	public static function on_shutdown(): void {
 		$error = error_get_last();
-		if ( ! $error || ! ( $error['type'] & self::FATALS ) ) {
+		if ( ! $error || ! ( $error['type'] & self::FATALS ) || did_filter( 'wp_php_error_message' ) ) {
 			return;
 		}
 
-		$message = Compiler::fatal_message( $error );
-		if ( null !== $message ) {
-			if ( ! headers_sent() ) {
-				status_header( 422 );
-				header( 'Content-Type: application/json; charset=utf-8' );
-			}
-			echo wp_json_encode(
-				array(
-					'code'    => 'hksm_syntax_error',
-					'message' => $message,
-					'data'    => array( 'status' => 422 ),
-				)
-			);
+		if ( null !== self::handle_fatal( $error ) ) {
 			return;
 		}
-
-		self::handle_fatal( $error );
+		$compile = Compiler::fatal_error( $error );
+		if ( null !== $compile ) {
+			send_error_json( $compile );
+		}
 	}
 
 	/**
@@ -316,6 +347,7 @@ final class Runner {
 				$hook,
 				static function ( ...$args ) use ( $id, $snippet ) {
 					self::call( $id, $snippet, $args );
+					return $args[0] ?? null; // Leave the value untouched when the hook is a filter.
 				},
 				$priority,
 				99
@@ -342,11 +374,12 @@ final class Runner {
 		} elseif ( '@root' !== $hook ) {
 			add_action(
 				$hook,
-				static function () use ( $html ) {
+				static function ( $value = null ) use ( $html ) {
 					echo do_shortcode( $html ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- The snippet's HTML, written by an administrator, is the intended output.
+					return $value; // Leave the value untouched when the hook is a filter.
 				},
 				$priority,
-				0
+				1
 			);
 		}
 	}
@@ -443,6 +476,19 @@ final class Runner {
 	}
 
 	/**
+	 * Snippet id of a compiled file in the storage directory, or null.
+	 *
+	 * @param string $file Path from an error.
+	 */
+	private static function snippet_of_file( string $file ): ?int {
+		if ( '' === $file || ! preg_match( '/^(\d+)-[0-9a-f]{12}\.php$/', basename( $file ), $m ) ) {
+			return null;
+		}
+		$dir = realpath( Compiler::dir() );
+		return false !== $dir && realpath( dirname( $file ) ) === $dir ? (int) $m[1] : null;
+	}
+
+	/**
 	 * Whether two paths name the same file. PHP reports resolved paths, so symlinked uploads dirs need realpath().
 	 *
 	 * @param string $snippet_path Compiled snippet path.
@@ -467,7 +513,7 @@ final class Runner {
 			$value,
 			array(
 				'expires'  => $expires,
-				'path'     => COOKIEPATH,
+				'path'     => '/', // Site-wide: COOKIEPATH misses wp-admin when WordPress lives in a subdirectory.
 				'httponly' => true,
 				'samesite' => 'Strict',
 				'secure'   => is_ssl(),
