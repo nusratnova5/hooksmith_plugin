@@ -122,6 +122,19 @@ class Test_Lifecycle extends HKSM_TestCase {
 		$this->assertFalse( wp_script_is( 'hooksmith-admin', 'enqueued' ) );
 	}
 
+	public function test_enqueue_loads_built_app_on_own_page() {
+		if ( ! file_exists( HKSM_DIR . 'build/index.asset.php' ) ) {
+			$this->markTestSkipped( 'Run npm run build first.' );
+		}
+		Admin::enqueue( 'toplevel_page_hooksmith' );
+		$this->assertTrue( wp_script_is( 'hooksmith-admin', 'enqueued' ) );
+		$this->assertTrue( wp_style_is( 'hooksmith-admin', 'enqueued' ) );
+		$this->assertStringEndsWith( 'build/style-index.css', wp_styles()->registered['hooksmith-admin']->src );
+		$before = implode( '', (array) wp_scripts()->get_data( 'hooksmith-admin', 'before' ) );
+		$this->assertStringContainsString( 'window.hooksmithData', $before );
+		$this->assertStringContainsString( 'hksm_safe_mode', $before );
+	}
+
 	public function test_notice_lists_disabled_snippet_escaped() {
 		wp_set_current_user( self::$admin );
 		$id = $this->make_snippet( array( 'title' => '<img src=x>', 'code' => 'echo 1;' ) );

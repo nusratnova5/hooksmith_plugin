@@ -72,8 +72,9 @@ final class Admin {
 		);
 
 		wp_enqueue_style( 'wp-components' );
-		if ( file_exists( HKSM_DIR . 'build/index.css' ) ) {
-			wp_enqueue_style( 'hooksmith-admin', plugins_url( 'build/index.css', HKSM_FILE ), array( 'wp-components' ), $asset['version'] );
+		if ( file_exists( HKSM_DIR . 'build/style-index.css' ) ) {
+			wp_enqueue_style( 'hooksmith-admin', plugins_url( 'build/style-index.css', HKSM_FILE ), array( 'wp-components' ), $asset['version'] );
+			wp_style_add_data( 'hooksmith-admin', 'rtl', 'replace' );
 		}
 	}
 

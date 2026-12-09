@@ -1,0 +1,155 @@
+.hksm-app {
+	margin-right: 20px;
+}
+
+.hksm-header {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	margin: 16px 0;
+
+	h1 {
+		margin: 0;
+	}
+}
+
+.hksm-safe-mode {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+
+	code {
+		max-width: 360px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+}
+
+.hksm-layout {
+	display: grid;
+	grid-template-columns: 280px minmax(0, 1fr);
+	gap: 20px;
+	align-items: start;
+}
+
+.hksm-sidebar {
+	background: #fff;
+	border: 1px solid #dcdcde;
+	padding: 12px;
+}
+
+.hksm-list {
+	margin: 12px 0 0;
+
+	li {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		margin: 0;
+		padding: 6px 4px;
+		border-radius: 2px;
+
+		&.is-selected {
+			background: #f0f6fc;
+		}
+	}
+}
+
+.hksm-list-title {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	text-align: left;
+	background: none;
+	border: 0;
+	padding: 0;
+	cursor: pointer;
+	color: #1e1e1e;
+}
+
+.hksm-badge {
+	font-size: 10px;
+	font-weight: 600;
+	padding: 1px 5px;
+	border-radius: 2px;
+	background: #dcdcde;
+}
+
+.hksm-badge-php { background: #d8d0f2; }
+.hksm-badge-css { background: #cde3f7; }
+.hksm-badge-js { background: #f7ecb5; }
+.hksm-badge-html { background: #f6d3c3; }
+
+.hksm-warn {
+	color: #b32d2e;
+	cursor: help;
+}
+
+.hksm-main {
+	background: #fff;
+	border: 1px solid #dcdcde;
+	padding: 16px;
+}
+
+.hksm-editor {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+
+.hksm-editor-head {
+	display: flex;
+	align-items: flex-end;
+	gap: 16px;
+
+	.hksm-title {
+		flex: 1;
+	}
+}
+
+.hksm-code .cm-editor {
+	height: 420px;
+	font-size: 13px;
+}
+
+.hksm-error-line {
+	background: rgba(214, 54, 56, 0.35);
+}
+
+.hksm-placements {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	align-items: flex-start;
+
+	legend {
+		font-weight: 600;
+		margin-bottom: 4px;
+	}
+}
+
+.hksm-placement {
+	display: flex;
+	align-items: flex-end;
+	gap: 8px;
+
+	.hksm-priority {
+		width: 110px;
+	}
+}
+
+.hksm-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+}
+
+.hksm-empty {
+	color: #646970;
+}
