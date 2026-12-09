@@ -34,6 +34,7 @@ require_once HKSM_DIR . 'includes/class-store.php';
 require_once HKSM_DIR . 'includes/class-compiler.php';
 require_once HKSM_DIR . 'includes/class-runner.php';
 require_once HKSM_DIR . 'includes/class-rest.php';
+require_once HKSM_DIR . 'includes/class-admin.php';
 
 /**
  * Set up the current site: table, Safe Mode key, manifest.
@@ -90,7 +91,61 @@ function on_fatal_args( $args, $error ): array {
 	return $args;
 }
 
+/**
+ * Activation: set up this site, or every site when network-activated.
+ *
+ * @param bool $network_wide Whether the plugin is being network-activated.
+ */
+function activate( $network_wide = false ): void {
+	if ( is_multisite() && $network_wide ) {
+		foreach ( get_sites(
+			array(
+				'fields' => 'ids',
+				'number' => 0,
+			)
+		) as $site_id ) {
+			switch_to_blog( (int) $site_id );
+			setup_site();
+			restore_current_blog();
+		}
+		return;
+	}
+	setup_site();
+}
+
+/**
+ * Run setup again when the stored schema version is behind.
+ */
+function maybe_upgrade(): void {
+	if ( get_option( 'hksm_db_version' ) !== Store::DB_VERSION ) {
+		setup_site();
+	}
+}
+
+/**
+ * Set up sites created while the plugin is network-active.
+ *
+ * @param \WP_Site $site New site.
+ */
+function on_new_site( $site ): void {
+	if ( ! function_exists( 'is_plugin_active_for_network' ) ) {
+		require_once ABSPATH . 'wp-admin/includes/plugin.php';
+	}
+	if ( ! is_plugin_active_for_network( plugin_basename( HKSM_FILE ) ) ) {
+		return;
+	}
+	switch_to_blog( (int) $site->blog_id );
+	setup_site();
+	restore_current_blog();
+}
+
+register_activation_hook( HKSM_FILE, __NAMESPACE__ . '\activate' );
+add_action( 'admin_init', __NAMESPACE__ . '\maybe_upgrade' );
+add_action( 'wp_initialize_site', __NAMESPACE__ . '\on_new_site', 20 );
 add_action( 'rest_api_init', array( Rest::class, 'register' ) );
+if ( is_admin() ) {
+	Admin::register();
+}
 add_filter( 'wp_php_error_message', __NAMESPACE__ . '\on_fatal_message', 1, 2 );
 add_filter( 'wp_php_error_args', __NAMESPACE__ . '\on_fatal_args', 10, 2 );
 

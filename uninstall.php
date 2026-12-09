@@ -1,0 +1,56 @@
+<?php
+/**
+ * Removes every trace of Hooksmith: table, options and generated files, on every site.
+ *
+ * @package Hooksmith
+ */
+
+namespace Hooksmith;
+
+if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
+	exit;
+}
+
+require_once __DIR__ . '/includes/class-store.php';
+require_once __DIR__ . '/includes/class-compiler.php';
+
+$hksm_uninstall_site = static function () {
+	global $wpdb;
+	$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', Store::table() ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.DirectDatabaseQuery.SchemaChange -- Uninstall drops the plugin's own table.
+
+	foreach ( array( 'hksm_db_version', 'hksm_manifest', 'hksm_safe_mode_key', 'hksm_restored' ) as $option ) {
+		delete_option( $option );
+	}
+
+	$dir = Compiler::dir();
+	if ( ! is_dir( $dir ) ) {
+		return;
+	}
+	$items = new \RecursiveIteratorIterator(
+		new \RecursiveDirectoryIterator( $dir, \FilesystemIterator::SKIP_DOTS ),
+		\RecursiveIteratorIterator::CHILD_FIRST
+	);
+	foreach ( $items as $item ) {
+		if ( $item->isDir() ) {
+			rmdir( $item->getPathname() ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Same plain file functions as the compiler.
+		} else {
+			wp_delete_file( $item->getPathname() );
+		}
+	}
+	rmdir( $dir ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir
+};
+
+if ( is_multisite() ) {
+	foreach ( get_sites(
+		array(
+			'fields' => 'ids',
+			'number' => 0,
+		)
+	) as $hksm_site_id ) {
+		switch_to_blog( (int) $hksm_site_id );
+		$hksm_uninstall_site();
+		restore_current_blog();
+	}
+} else {
+	$hksm_uninstall_site();
+}
