@@ -29,3 +29,16 @@ define( 'HKSM_DIR', plugin_dir_path( __FILE__ ) );
 function capability(): string {
 	return is_multisite() ? 'manage_network_options' : 'manage_options';
 }
+
+require_once HKSM_DIR . 'includes/class-store.php';
+
+/**
+ * Set up the current site: table, Safe Mode key, manifest.
+ */
+function setup_site(): void {
+	Store::install();
+	if ( ! get_option( 'hksm_safe_mode_key' ) ) {
+		update_option( 'hksm_safe_mode_key', wp_generate_password( 32, false ), false );
+	}
+	Store::rebuild_manifest();
+}

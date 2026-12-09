@@ -1,0 +1,302 @@
+<?php
+/**
+ * Snippet storage: custom table, CRUD and the runtime manifest.
+ *
+ * @package Hooksmith
+ */
+
+namespace Hooksmith;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+// phpcs:disable WordPress.DB.DirectDatabaseQuery -- Custom table; the runtime reads the autoloaded manifest, not this table.
+
+/**
+ * Table CRUD and manifest.
+ */
+final class Store {
+
+	const DB_VERSION = '1';
+
+	/**
+	 * Columns insert() and update() accept, with their wpdb formats.
+	 *
+	 * @var array<string,string>
+	 */
+	private const FIELDS = array(
+		'title'         => '%s',
+		'description'   => '%s',
+		'type'          => '%s',
+		'code'          => '%s',
+		'placements'    => '%s',
+		'enabled'       => '%d',
+		'file_hash'     => '%s',
+		'error_message' => '%s',
+		'error_line'    => '%d',
+		'error_at'      => '%s',
+	);
+
+	/**
+	 * Full table name for the current site.
+	 */
+	public static function table(): string {
+		global $wpdb;
+		return $wpdb->prefix . 'hksm_snippets';
+	}
+
+	/**
+	 * Create or upgrade the table.
+	 */
+	public static function install(): void {
+		global $wpdb;
+		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+
+		$table   = self::table();
+		$charset = $wpdb->get_charset_collate();
+
+		dbDelta(
+			"CREATE TABLE {$table} (
+  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  title varchar(255) NOT NULL DEFAULT '',
+  description text NOT NULL,
+  type varchar(10) NOT NULL DEFAULT 'php',
+  code longtext NOT NULL,
+  placements longtext NOT NULL,
+  enabled tinyint(1) NOT NULL DEFAULT 0,
+  file_hash char(64) NOT NULL DEFAULT '',
+  error_message text NOT NULL,
+  error_line int(11) NOT NULL DEFAULT 0,
+  error_at datetime DEFAULT NULL,
+  created_at datetime NOT NULL,
+  updated_at datetime NOT NULL,
+  PRIMARY KEY  (id),
+  KEY enabled (enabled)
+) {$charset};"
+		);
+
+		update_option( 'hksm_db_version', self::DB_VERSION, true );
+	}
+
+	/**
+	 * Insert a snippet.
+	 *
+	 * @param array<string,mixed> $data Snippet fields.
+	 * @return int New id, 0 on failure.
+	 */
+	public static function insert( array $data ): int {
+		global $wpdb;
+		$now                   = current_time( 'mysql', true );
+		$data                  = array_merge(
+			array(
+				'title'         => '',
+				'description'   => '',
+				'type'          => 'php',
+				'code'          => '',
+				'placements'    => array(),
+				'enabled'       => false,
+				'file_hash'     => '',
+				'error_message' => '',
+			),
+			$data
+		);
+		list( $row, $formats ) = self::to_db( $data );
+
+		$row['created_at'] = $now;
+		$row['updated_at'] = $now;
+		$formats[]         = '%s';
+		$formats[]         = '%s';
+
+		return $wpdb->insert( self::table(), $row, $formats ) ? (int) $wpdb->insert_id : 0;
+	}
+
+	/**
+	 * Update a snippet.
+	 *
+	 * @param int                 $id   Snippet id.
+	 * @param array<string,mixed> $data Any subset of the fields.
+	 */
+	public static function update( int $id, array $data ): bool {
+		global $wpdb;
+		list( $row, $formats ) = self::to_db( $data );
+
+		$row['updated_at'] = current_time( 'mysql', true );
+		$formats[]         = '%s';
+
+		return false !== $wpdb->update( self::table(), $row, array( 'id' => $id ), $formats, array( '%d' ) );
+	}
+
+	/**
+	 * Get one snippet.
+	 *
+	 * @param int $id Snippet id.
+	 * @return array<string,mixed>|null
+	 */
+	public static function get( int $id ): ?array {
+		global $wpdb;
+		$row = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM %i WHERE id = %d', self::table(), $id ), ARRAY_A );
+		return $row ? self::hydrate( $row ) : null;
+	}
+
+	/**
+	 * All snippets without their code, oldest first.
+	 *
+	 * @return array<int,array<string,mixed>>
+	 */
+	public static function all(): array {
+		global $wpdb;
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				'SELECT id, title, description, type, placements, enabled, file_hash, error_message, error_line, error_at, created_at, updated_at FROM %i ORDER BY id ASC',
+				self::table()
+			),
+			ARRAY_A
+		);
+		return array_map( array( self::class, 'hydrate' ), $rows ? $rows : array() );
+	}
+
+	/**
+	 * Delete a snippet row.
+	 *
+	 * @param int $id Snippet id.
+	 */
+	public static function delete( int $id ): bool {
+		global $wpdb;
+		return (bool) $wpdb->delete( self::table(), array( 'id' => $id ), array( '%d' ) );
+	}
+
+	/**
+	 * Store an error for a snippet, optionally disabling it. Skips the write when nothing changes.
+	 *
+	 * @param int    $id      Snippet id.
+	 * @param string $message Error message.
+	 * @param int    $line    Editor line (0 = unknown).
+	 * @param bool   $disable Whether to disable the snippet.
+	 */
+	public static function record_error( int $id, string $message, int $line, bool $disable ): void {
+		global $wpdb;
+		$current = $wpdb->get_row(
+			$wpdb->prepare( 'SELECT enabled, error_message, error_line FROM %i WHERE id = %d', self::table(), $id ),
+			ARRAY_A
+		);
+		if ( ! $current ) {
+			return;
+		}
+		$same = $current['error_message'] === $message && (int) $current['error_line'] === $line;
+		if ( $same && ! ( $disable && (int) $current['enabled'] ) ) {
+			return;
+		}
+
+		$data = array(
+			'error_message' => $message,
+			'error_line'    => $line,
+			'error_at'      => current_time( 'mysql', true ),
+		);
+		if ( $disable ) {
+			$data['enabled'] = false;
+		}
+		self::update( $id, $data );
+	}
+
+	/**
+	 * Rebuild the autoloaded manifest: enabled snippets with a compiled file, in run order.
+	 */
+	public static function rebuild_manifest(): void {
+		global $wpdb;
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT id, type, placements, file_hash FROM %i WHERE enabled = %d AND file_hash <> ''",
+				self::table(),
+				1
+			),
+			ARRAY_A
+		);
+
+		$list = array();
+		foreach ( $rows ? $rows : array() as $row ) {
+			$placements = self::decode_placements( (string) $row['placements'] );
+			$list[]     = array(
+				'id'         => (int) $row['id'],
+				'type'       => (string) $row['type'],
+				'placements' => $placements,
+				'hash'       => (string) $row['file_hash'],
+			);
+		}
+
+		usort(
+			$list,
+			static function ( array $a, array $b ): int {
+				return array( self::min_priority( $a['placements'] ), $a['id'] ) <=> array( self::min_priority( $b['placements'] ), $b['id'] );
+			}
+		);
+
+		update_option( 'hksm_manifest', $list, true );
+	}
+
+	/**
+	 * The manifest of enabled snippets (autoloaded, so no query).
+	 *
+	 * @return array<int,array{id:int,type:string,placements:array<int,array<string,mixed>>,hash:string}>
+	 */
+	public static function manifest(): array {
+		$manifest = get_option( 'hksm_manifest', array() );
+		return is_array( $manifest ) ? $manifest : array();
+	}
+
+	/**
+	 * Lowest priority among placements.
+	 *
+	 * @param array<int,array<string,mixed>> $placements Placements.
+	 */
+	private static function min_priority( array $placements ): int {
+		$priorities = array_map( 'intval', array_column( $placements, 'priority' ) );
+		return $priorities ? min( $priorities ) : PHP_INT_MAX;
+	}
+
+	/**
+	 * Decode the placements column.
+	 *
+	 * @param string $json JSON text.
+	 * @return array<int,array<string,mixed>>
+	 */
+	private static function decode_placements( string $json ): array {
+		$placements = json_decode( $json, true );
+		return is_array( $placements ) ? $placements : array();
+	}
+
+	/**
+	 * Convert accepted fields to a DB row plus formats.
+	 *
+	 * @param array<string,mixed> $data Fields.
+	 * @return array{0:array<string,mixed>,1:array<int,string>}
+	 */
+	private static function to_db( array $data ): array {
+		$row     = array();
+		$formats = array();
+		foreach ( array_intersect_key( $data, self::FIELDS ) as $key => $value ) {
+			if ( 'placements' === $key ) {
+				$value = wp_json_encode( array_values( (array) $value ) );
+			} elseif ( 'enabled' === $key ) {
+				$value = $value ? 1 : 0;
+			}
+			$row[ $key ] = $value;
+			$formats[]   = self::FIELDS[ $key ];
+		}
+		return array( $row, $formats );
+	}
+
+	/**
+	 * Type a DB row.
+	 *
+	 * @param array<string,mixed> $row DB row.
+	 * @return array<string,mixed>
+	 */
+	private static function hydrate( array $row ): array {
+		$row['id']         = (int) $row['id'];
+		$row['enabled']    = (bool) (int) $row['enabled'];
+		$row['error_line'] = (int) $row['error_line'];
+		$row['placements'] = self::decode_placements( (string) $row['placements'] );
+		return $row;
+	}
+}
