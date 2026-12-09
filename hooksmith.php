@@ -31,12 +31,14 @@ function capability(): string {
 }
 
 require_once HKSM_DIR . 'includes/class-store.php';
+require_once HKSM_DIR . 'includes/class-compiler.php';
 
 /**
  * Set up the current site: table, Safe Mode key, manifest.
  */
 function setup_site(): void {
 	Store::install();
+	Compiler::ensure_dir();
 	if ( ! get_option( 'hksm_safe_mode_key' ) ) {
 		update_option( 'hksm_safe_mode_key', wp_generate_password( 32, false ), false );
 	}
