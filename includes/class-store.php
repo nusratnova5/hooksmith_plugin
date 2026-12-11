@@ -18,7 +18,12 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 final class Store {
 
-	const DB_VERSION = '1';
+	const DB_VERSION = '2';
+
+	/**
+	 * Columns of a snippet without its code, for lists and search.
+	 */
+	private const LIST_COLUMNS = 'id, title, description, type, placements, enabled, file_hash, error_message, error_line, error_at, created_at, updated_at, folder_id, tags';
 
 	/**
 	 * Columns insert() and update() accept, with their wpdb formats.
@@ -36,6 +41,8 @@ final class Store {
 		'error_message' => '%s',
 		'error_line'    => '%d',
 		'error_at'      => '%s',
+		'folder_id'     => '%d',
+		'tags'          => '%s',
 	);
 
 	/**
@@ -71,8 +78,11 @@ final class Store {
   error_at datetime DEFAULT NULL,
   created_at datetime NOT NULL,
   updated_at datetime NOT NULL,
+  folder_id bigint(20) unsigned NOT NULL DEFAULT 0,
+  tags text NOT NULL,
   PRIMARY KEY  (id),
-  KEY enabled (enabled)
+  KEY enabled (enabled),
+  KEY folder_id (folder_id)
 ) {$charset};"
 		);
 
@@ -98,6 +108,8 @@ final class Store {
 				'enabled'       => false,
 				'file_hash'     => '',
 				'error_message' => '',
+				'folder_id'     => 0,
+				'tags'          => array(),
 			),
 			$data
 		);
@@ -170,13 +182,96 @@ final class Store {
 	public static function all(): array {
 		global $wpdb;
 		$rows = $wpdb->get_results(
+			$wpdb->prepare( 'SELECT ' . self::LIST_COLUMNS . ' FROM %i ORDER BY id ASC', self::table() ), // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- LIST_COLUMNS is a constant.
+			ARRAY_A
+		);
+		return array_map( array( self::class, 'hydrate' ), $rows ? $rows : array() );
+	}
+
+	/**
+	 * Snippets whose title, description, tags or code contain a term, without their code, oldest first.
+	 * Matching ignores case through the table's collation; the term matches literally.
+	 *
+	 * @param string $term Search term.
+	 * @return array<int,array<string,mixed>>
+	 */
+	public static function search( string $term ): array {
+		global $wpdb;
+		$like = '%' . $wpdb->esc_like( $term ) . '%';
+		$rows = $wpdb->get_results(
 			$wpdb->prepare(
-				'SELECT id, title, description, type, placements, enabled, file_hash, error_message, error_line, error_at, created_at, updated_at FROM %i ORDER BY id ASC',
-				self::table()
+				'SELECT ' . self::LIST_COLUMNS . ' FROM %i WHERE title LIKE %s OR description LIKE %s OR tags LIKE %s OR code LIKE %s ORDER BY id ASC', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- LIST_COLUMNS is a constant.
+				self::table(),
+				$like,
+				$like,
+				$like,
+				$like
 			),
 			ARRAY_A
 		);
 		return array_map( array( self::class, 'hydrate' ), $rows ? $rows : array() );
+	}
+
+	/**
+	 * Move every snippet in a folder to "No folder". Leaves updated_at alone: the snippets didn't change.
+	 *
+	 * @param int $folder_id Folder id.
+	 * @return int Rows moved.
+	 */
+	public static function clear_folder( int $folder_id ): int {
+		global $wpdb;
+		return (int) $wpdb->query( $wpdb->prepare( 'UPDATE %i SET folder_id = 0 WHERE folder_id = %d', self::table(), $folder_id ) );
+	}
+
+	/**
+	 * Total bytes of code of the given snippets.
+	 *
+	 * @param int[] $ids Snippet ids.
+	 */
+	public static function code_bytes( array $ids ): int {
+		global $wpdb;
+		$ids = self::ids( $ids );
+		if ( ! $ids ) {
+			return 0;
+		}
+		return (int) $wpdb->get_var(
+			$wpdb->prepare(
+				'SELECT COALESCE( SUM( LENGTH( code ) ), 0 ) FROM %i WHERE id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- One %d per id.
+				array_merge( array( self::table() ), $ids )
+			)
+		);
+	}
+
+	/**
+	 * Full snippets, with code, ordered by id. Missing ids are skipped.
+	 *
+	 * @param int[] $ids Snippet ids.
+	 * @return array<int,array<string,mixed>>
+	 */
+	public static function get_many( array $ids ): array {
+		global $wpdb;
+		$ids = self::ids( $ids );
+		if ( ! $ids ) {
+			return array();
+		}
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				'SELECT * FROM %i WHERE id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ') ORDER BY id ASC', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- One %d per id.
+				array_merge( array( self::table() ), $ids )
+			),
+			ARRAY_A
+		);
+		return array_map( array( self::class, 'hydrate' ), $rows ? $rows : array() );
+	}
+
+	/**
+	 * Positive, unique integer ids.
+	 *
+	 * @param array<int,mixed> $ids Ids.
+	 * @return int[]
+	 */
+	private static function ids( array $ids ): array {
+		return array_values( array_unique( array_filter( array_map( 'intval', $ids ), static fn( int $id ): bool => $id > 0 ) ) );
 	}
 
 	/**
@@ -374,6 +469,10 @@ final class Store {
 		foreach ( array_intersect_key( $data, self::FIELDS ) as $key => $value ) {
 			if ( 'placements' === $key ) {
 				$value = wp_json_encode( array_values( (array) $value ) );
+			} elseif ( 'tags' === $key ) {
+				$value = wp_json_encode( array_values( (array) $value ), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+			} elseif ( 'folder_id' === $key ) {
+				$value = (int) $value;
 			} elseif ( 'enabled' === $key ) {
 				$value = $value ? 1 : 0;
 			}
@@ -394,6 +493,9 @@ final class Store {
 		$row['enabled']    = (bool) (int) $row['enabled'];
 		$row['error_line'] = (int) $row['error_line'];
 		$row['placements'] = self::decode_placements( (string) $row['placements'] );
+		$row['folder_id']  = (int) ( $row['folder_id'] ?? 0 );
+		$tags              = json_decode( (string) ( $row['tags'] ?? '' ), true );
+		$row['tags']       = is_array( $tags ) ? array_values( array_filter( $tags, 'is_string' ) ) : array();
 		return $row;
 	}
 }

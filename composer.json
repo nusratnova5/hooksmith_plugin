@@ -25,7 +25,9 @@
         "test": "phpunit",
         "lint": "phpcs",
         "stan": "phpstan analyse --memory-limit=1G",
-        "test:ms": "phpunit -c phpunit-multisite.xml.dist"
+        "test:ms": "phpunit -c phpunit-multisite.xml.dist",
+        "test:perf": "phpunit --group perf",
+        "test:perf:ms": "phpunit -c phpunit-multisite.xml.dist --group perf"
     },
     "version": "0.1.0"
 }

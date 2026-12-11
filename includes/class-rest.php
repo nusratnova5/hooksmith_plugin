@@ -24,6 +24,12 @@ final class Rest {
 	const MAX_CODE_BYTES = 1048576;
 
 	/**
+	 * Most tags on one snippet, and longest tag in characters.
+	 */
+	const MAX_TAGS       = 20;
+	const MAX_TAG_LENGTH = 32;
+
+	/**
 	 * Register the routes.
 	 */
 	public static function register(): void {
@@ -37,6 +43,12 @@ final class Rest {
 					'methods'             => \WP_REST_Server::READABLE,
 					'callback'            => array( self::class, 'list_snippets' ),
 					'permission_callback' => $can,
+					'args'                => array(
+						'search' => array(
+							'type'      => 'string',
+							'maxLength' => 200,
+						),
+					),
 				),
 				array(
 					'methods'             => \WP_REST_Server::CREATABLE,
@@ -75,6 +87,90 @@ final class Rest {
 
 		register_rest_route(
 			self::NS,
+			'/snippets/export',
+			array(
+				'methods'             => \WP_REST_Server::READABLE,
+				'callback'            => array( Transfer::class, 'export' ),
+				'permission_callback' => $can,
+				'args'                => Transfer::export_args(),
+			)
+		);
+
+		register_rest_route(
+			self::NS,
+			'/snippets/import',
+			array(
+				'methods'             => \WP_REST_Server::CREATABLE,
+				'callback'            => array( Transfer::class, 'import' ),
+				'permission_callback' => $can,
+			)
+		);
+
+		register_rest_route(
+			self::NS,
+			'/snippets/bulk',
+			array(
+				'methods'             => \WP_REST_Server::CREATABLE,
+				'callback'            => array( Bulk::class, 'handle' ),
+				'permission_callback' => $can,
+				'args'                => Bulk::args(),
+			)
+		);
+
+		register_rest_route(
+			self::NS,
+			'/snippets/(?P<id>\d+)/duplicate',
+			array(
+				'args'                => array(
+					'id' => array( 'type' => 'integer' ),
+				),
+				'methods'             => \WP_REST_Server::CREATABLE,
+				'callback'            => array( self::class, 'duplicate_snippet' ),
+				'permission_callback' => $can,
+			)
+		);
+
+		register_rest_route(
+			self::NS,
+			'/folders',
+			array(
+				array(
+					'methods'             => \WP_REST_Server::READABLE,
+					'callback'            => array( self::class, 'list_folders' ),
+					'permission_callback' => $can,
+				),
+				array(
+					'methods'             => \WP_REST_Server::CREATABLE,
+					'callback'            => array( self::class, 'create_folder' ),
+					'permission_callback' => $can,
+					'args'                => self::folder_args(),
+				),
+			)
+		);
+
+		register_rest_route(
+			self::NS,
+			'/folders/(?P<id>\d+)',
+			array(
+				'args' => array(
+					'id' => array( 'type' => 'integer' ),
+				),
+				array(
+					'methods'             => \WP_REST_Server::EDITABLE,
+					'callback'            => array( self::class, 'rename_folder' ),
+					'permission_callback' => $can,
+					'args'                => self::folder_args(),
+				),
+				array(
+					'methods'             => \WP_REST_Server::DELETABLE,
+					'callback'            => array( self::class, 'delete_folder' ),
+					'permission_callback' => $can,
+				),
+			)
+		);
+
+		register_rest_route(
+			self::NS,
 			'/safe-mode-key',
 			array(
 				'methods'             => \WP_REST_Server::CREATABLE,
@@ -92,10 +188,13 @@ final class Rest {
 	}
 
 	/**
-	 * GET /snippets.
+	 * GET /snippets, optionally narrowed by a search term matched against title, description, tags and code.
+	 *
+	 * @param \WP_REST_Request<array<string,mixed>> $request Request.
 	 */
-	public static function list_snippets(): \WP_REST_Response {
-		$rows = Store::all();
+	public static function list_snippets( \WP_REST_Request $request ): \WP_REST_Response {
+		$search = trim( (string) $request['search'] );
+		$rows   = '' === $search ? Store::all() : Store::search( $search );
 		return new \WP_REST_Response(
 			array_map(
 				static function ( array $row ): array {
@@ -166,6 +265,94 @@ final class Rest {
 	}
 
 	/**
+	 * POST /snippets/{id}/duplicate: a switched-off copy, checked and compiled like any new snippet.
+	 *
+	 * @param \WP_REST_Request<array<string,mixed>> $request Request.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	public static function duplicate_snippet( \WP_REST_Request $request ) {
+		$source = Store::get( (int) $request['id'] );
+		if ( ! $source ) {
+			return self::not_found();
+		}
+		$row = self::save(
+			null,
+			array(
+				/* translators: %s: title of the snippet being copied. */
+				'title'       => mb_substr( sprintf( __( 'Copy of %s', 'hooksmith' ), $source['title'] ), 0, 255 ),
+				'description' => $source['description'],
+				'type'        => $source['type'],
+				'code'        => $source['code'],
+				'placements'  => $source['placements'],
+				'folder_id'   => Folders::exists( (int) $source['folder_id'] ) ? (int) $source['folder_id'] : 0,
+				'tags'        => $source['tags'],
+				'enabled'     => false,
+			)
+		);
+		return is_wp_error( $row ) ? $row : new \WP_REST_Response( self::prepare( $row, true ), 201 );
+	}
+
+	/**
+	 * GET /folders.
+	 */
+	public static function list_folders(): \WP_REST_Response {
+		return new \WP_REST_Response( Folders::all() );
+	}
+
+	/**
+	 * POST /folders.
+	 *
+	 * @param \WP_REST_Request<array<string,mixed>> $request Request.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	public static function create_folder( \WP_REST_Request $request ) {
+		$folder = Folders::create( (string) $request['name'] );
+		return is_wp_error( $folder ) ? $folder : new \WP_REST_Response( $folder, 201 );
+	}
+
+	/**
+	 * PUT /folders/{id}.
+	 *
+	 * @param \WP_REST_Request<array<string,mixed>> $request Request.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	public static function rename_folder( \WP_REST_Request $request ) {
+		$folder = Folders::rename( (int) $request['id'], (string) $request['name'] );
+		return is_wp_error( $folder ) ? $folder : new \WP_REST_Response( $folder );
+	}
+
+	/**
+	 * DELETE /folders/{id}: its snippets move to "No folder".
+	 *
+	 * @param \WP_REST_Request<array<string,mixed>> $request Request.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	public static function delete_folder( \WP_REST_Request $request ) {
+		$id      = (int) $request['id'];
+		$deleted = Folders::delete( $id );
+		return is_wp_error( $deleted ) ? $deleted : new \WP_REST_Response(
+			array(
+				'deleted' => true,
+				'id'      => $id,
+			)
+		);
+	}
+
+	/**
+	 * Args for creating or renaming a folder.
+	 *
+	 * @return array<string,array<string,mixed>>
+	 */
+	private static function folder_args(): array {
+		return array(
+			'name' => array(
+				'type'     => 'string',
+				'required' => true,
+			),
+		);
+	}
+
+	/**
 	 * POST /safe-mode-key: replace the Safe Mode key.
 	 */
 	public static function regenerate_key(): \WP_REST_Response {
@@ -194,6 +381,8 @@ final class Rest {
 				'at'      => (string) $row['error_at'],
 			),
 			'updated_at'  => (string) $row['updated_at'],
+			'folder_id'   => (int) $row['folder_id'],
+			'tags'        => array_values( (array) $row['tags'] ),
 		);
 		if ( $with_code ) {
 			$out['code'] = (string) $row['code'];
@@ -206,10 +395,12 @@ final class Rest {
 	 *
 	 * @param array<string,mixed>|null $existing Current row, or null to create.
 	 * @param array<string,mixed>      $params   Validated request params.
+	 * @param bool                     $rebuild  Rebuild the manifest. Only callers that don't change an existing
+	 *                                           snippet's code pass false, and rebuild once themselves.
 	 * @return array<string,mixed>|\WP_Error Saved row.
 	 */
-	public static function save( ?array $existing, array $params ) {
-		$fields = array( 'title', 'description', 'type', 'code', 'placements', 'enabled' );
+	public static function save( ?array $existing, array $params, bool $rebuild = true ) {
+		$fields = array( 'title', 'description', 'type', 'code', 'placements', 'enabled', 'folder_id', 'tags' );
 		$base   = $existing ? array_intersect_key( $existing, array_flip( $fields ) ) : array(
 			'title'       => '',
 			'description' => '',
@@ -217,8 +408,26 @@ final class Rest {
 			'code'        => '',
 			'placements'  => null,
 			'enabled'     => true,
+			'folder_id'   => 0,
+			'tags'        => array(),
 		);
 		$data   = array_merge( $base, array_intersect_key( $params, array_flip( $fields ) ) );
+
+		$data['folder_id'] = (int) $data['folder_id'];
+		if ( 0 !== $data['folder_id'] && ! Folders::exists( $data['folder_id'] ) ) {
+			if ( ! array_key_exists( 'folder_id', $params ) ) {
+				// The stored folder is gone: never let that block a save, such as switching the snippet off.
+				$data['folder_id'] = 0;
+			}
+		}
+		if ( 0 !== $data['folder_id'] && ! Folders::exists( $data['folder_id'] ) ) {
+			return new \WP_Error( 'hksm_bad_folder', __( 'That folder does not exist.', 'hooksmith' ), array( 'status' => 400 ) );
+		}
+		$tags = self::normalize_tags( (array) $data['tags'] );
+		if ( is_wp_error( $tags ) ) {
+			return $tags;
+		}
+		$data['tags'] = $tags;
 
 		if ( null === $data['placements'] ) {
 			$data['placements'] = array(
@@ -236,7 +445,7 @@ final class Rest {
 			return $valid;
 		}
 
-		if ( ! empty( $params['enabled'] ) ) {
+		if ( ! empty( $params['enabled'] ) || ! empty( $params['clear_error'] ) ) {
 			$data['error_message'] = '';
 			$data['error_line']    = 0;
 			$data['error_at']      = null;
@@ -282,10 +491,12 @@ final class Rest {
 			Store::update( $id, $data );
 		}
 
-		Store::rebuild_manifest();
-		// Only once the manifest points at the new file, so a concurrent request never meets a missing file.
-		if ( $existing && isset( $data['file_hash'] ) && $data['file_hash'] !== $existing['file_hash'] ) {
-			Compiler::remove( $id, (string) $existing['file_hash'] );
+		if ( $rebuild ) {
+			Store::rebuild_manifest();
+			// Only once the manifest points at the new file, so a concurrent request never meets a missing file.
+			if ( $existing && isset( $data['file_hash'] ) && $data['file_hash'] !== $existing['file_hash'] ) {
+				Compiler::remove( $id, (string) $existing['file_hash'] );
+			}
 		}
 		$row = Store::get( $id );
 		return $row ? $row : self::not_found();
@@ -338,7 +549,113 @@ final class Rest {
 				),
 			),
 			'enabled'     => array( 'type' => 'boolean' ),
+			'folder_id'   => array(
+				'type'    => 'integer',
+				'minimum' => 0,
+			),
+			'tags'        => array(
+				'type'     => 'array',
+				'maxItems' => 100,
+				'items'    => array( 'type' => 'string' ),
+			),
+			'clear_error' => array( 'type' => 'boolean' ),
 		);
+	}
+
+	/**
+	 * Clean a tag list: sanitize and trim each, drop empty ones, drop duplicates ignoring case (first spelling
+	 * wins). At most MAX_TAGS tags of at most MAX_TAG_LENGTH characters each.
+	 *
+	 * @param array<int,mixed> $tags Tags.
+	 * @return string[]|\WP_Error
+	 */
+	public static function normalize_tags( array $tags ) {
+		$out  = array();
+		$seen = array();
+		foreach ( $tags as $tag ) {
+			$tag = trim( sanitize_text_field( (string) $tag ) );
+			if ( '' === $tag ) {
+				continue;
+			}
+			if ( mb_strlen( $tag ) > self::MAX_TAG_LENGTH ) {
+				return self::bad_tags(
+					/* translators: %d: maximum number of characters. */
+					sprintf( __( 'A tag can have at most %d characters.', 'hooksmith' ), self::MAX_TAG_LENGTH )
+				);
+			}
+			$key = mb_strtolower( $tag );
+			if ( isset( $seen[ $key ] ) ) {
+				continue;
+			}
+			$seen[ $key ] = true;
+			$out[]        = $tag;
+		}
+		if ( count( $out ) > self::MAX_TAGS ) {
+			return self::bad_tags(
+				/* translators: %d: maximum number of tags. */
+				sprintf( __( 'A snippet can have at most %d tags.', 'hooksmith' ), self::MAX_TAGS )
+			);
+		}
+		return $out;
+	}
+
+	/**
+	 * Tag error.
+	 *
+	 * @param string $message Message.
+	 */
+	private static function bad_tags( string $message ): \WP_Error {
+		return new \WP_Error( 'hksm_bad_tags', $message, array( 'status' => 400 ) );
+	}
+
+	/**
+	 * Check one imported snippet against the same rules as create, and return params ready for save().
+	 * `type` and `code` are required; `folder` is a folder name. Unknown keys (id, enabled, ...) are dropped.
+	 *
+	 * @param mixed $item Item from an import file.
+	 * @return array<string,mixed>|\WP_Error
+	 */
+	public static function validate_snippet( $item ) {
+		if ( ! is_array( $item ) || ( $item && wp_is_numeric_array( $item ) ) ) {
+			return new \WP_Error( 'hksm_bad_item', __( 'This entry is not a snippet.', 'hooksmith' ), array( 'status' => 400 ) );
+		}
+		$fields     = array( 'title', 'description', 'type', 'code', 'placements', 'tags' );
+		$properties = array();
+		foreach ( array_intersect_key( self::snippet_args(), array_flip( $fields ) ) as $key => $arg ) {
+			$properties[ $key ] = array_diff_key( $arg, array_flip( array( 'validate_callback', 'sanitize_callback' ) ) );
+		}
+		$properties['folder'] = array(
+			'type'      => 'string',
+			'maxLength' => Folders::MAX_NAME,
+		);
+		$schema               = array(
+			'type'       => 'object',
+			'required'   => array( 'type', 'code' ),
+			'properties' => $properties,
+		);
+
+		$item  = array_intersect_key( $item, $properties );
+		$valid = rest_validate_value_from_schema( $item, $schema, 'snippet' );
+		if ( is_wp_error( $valid ) ) {
+			return $valid;
+		}
+		if ( strlen( (string) $item['code'] ) > self::MAX_CODE_BYTES ) {
+			return new \WP_Error(
+				'rest_invalid_param',
+				/* translators: %d: size limit in bytes. */
+				sprintf( __( 'Code is larger than %d bytes.', 'hooksmith' ), self::MAX_CODE_BYTES ),
+				array( 'status' => 400 )
+			);
+		}
+
+		$params = (array) rest_sanitize_value_from_schema( $item, $schema, 'snippet' );
+		if ( isset( $params['title'] ) ) {
+			$params['title'] = sanitize_text_field( (string) $params['title'] );
+		}
+		if ( isset( $params['description'] ) ) {
+			$params['description'] = sanitize_textarea_field( (string) $params['description'] );
+		}
+		return $params;
 	}
 
 	/**
@@ -373,7 +690,7 @@ final class Rest {
 	 */
 	private static function params( \WP_REST_Request $request ): array {
 		$params = array();
-		foreach ( array( 'title', 'description', 'type', 'code', 'placements', 'enabled' ) as $key ) {
+		foreach ( array( 'title', 'description', 'type', 'code', 'placements', 'enabled', 'folder_id', 'tags', 'clear_error' ) as $key ) {
 			if ( $request->has_param( $key ) ) {
 				$params[ $key ] = $request->get_param( $key );
 			}

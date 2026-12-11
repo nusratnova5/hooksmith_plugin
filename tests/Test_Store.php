@@ -206,4 +206,87 @@ class Test_Store extends WP_UnitTestCase {
 		$this->assertTrue( Store::delete( $id ) );
 		$this->assertNull( Store::get( $id ) );
 	}
+
+	public function test_insert_defaults_folder_and_tags() {
+		$row = Store::get( Store::insert( $this->row() ) );
+		$this->assertSame( 0, $row['folder_id'] );
+		$this->assertSame( array(), $row['tags'] );
+	}
+
+	public function test_tags_roundtrip_unicode() {
+		global $wpdb;
+		$id = Store::insert( $this->row( array( 'tags' => array( 'Café', 'woo' ) ) ) );
+		$this->assertSame( array( 'Café', 'woo' ), Store::get( $id )['tags'] );
+		$raw = $wpdb->get_var( $wpdb->prepare( 'SELECT tags FROM %i WHERE id = %d', Store::table(), $id ) );
+		$this->assertStringContainsString( 'Café', $raw );
+	}
+
+	public function test_all_and_search_share_columns() {
+		Store::insert( $this->row( array( 'title' => 'x marks' ) ) );
+		$all    = Store::all();
+		$search = Store::search( 'x' );
+		$this->assertSame( array_keys( $all[0] ), array_keys( $search[0] ) );
+		$this->assertArrayNotHasKey( 'code', $search[0] );
+		$this->assertArrayHasKey( 'folder_id', $all[0] );
+		$this->assertArrayHasKey( 'tags', $all[0] );
+	}
+
+	public function test_search_matches_each_field() {
+		$ids   = array();
+		$ids[] = Store::insert( $this->row( array( 'title' => 'has needle' ) ) );
+		$ids[] = Store::insert( $this->row( array( 'description' => 'a needle here' ) ) );
+		$ids[] = Store::insert( $this->row( array( 'tags' => array( 'needle' ) ) ) );
+		$ids[] = Store::insert( $this->row( array( 'code' => 'echo "needle";' ) ) );
+		Store::insert( $this->row( array( 'title' => 'other' ) ) );
+		$this->assertSame( $ids, array_column( Store::search( 'needle' ), 'id' ) );
+	}
+
+	public function test_search_is_literal_and_case_insensitive() {
+		$literal = Store::insert( $this->row( array( 'code' => 'echo "50%_off";' ) ) );
+		Store::insert( $this->row( array( 'code' => 'echo "50 percent off";' ) ) );
+		$cafe = Store::insert( $this->row( array( 'title' => 'café menu' ) ) );
+		$this->assertSame( array( $literal ), array_column( Store::search( '50%_off' ), 'id' ) );
+		$this->assertSame( array( $cafe ), array_column( Store::search( 'CAFÉ' ), 'id' ) );
+	}
+
+	public function test_search_selects_no_code() {
+		Store::insert( $this->row() );
+		$queries = array();
+		$capture = static function ( $query ) use ( &$queries ) {
+			$queries[] = $query;
+			return $query;
+		};
+		add_filter( 'query', $capture );
+		Store::search( 'echo' );
+		remove_filter( 'query', $capture );
+		$this->assertCount( 1, $queries );
+		$select = substr( $queries[0], 0, stripos( $queries[0], ' FROM ' ) );
+		$this->assertDoesNotMatchRegularExpression( '/\bcode\b/', $select );
+	}
+
+	public function test_clear_folder_keeps_updated_at() {
+		global $wpdb;
+		$a     = Store::insert( $this->row( array( 'folder_id' => 3 ) ) );
+		$b     = Store::insert( $this->row( array( 'folder_id' => 3 ) ) );
+		$other = Store::insert( $this->row( array( 'folder_id' => 4 ) ) );
+		$wpdb->query( $wpdb->prepare( "UPDATE %i SET updated_at = '2020-01-01 00:00:00'", Store::table() ) );
+		$this->assertSame( 2, Store::clear_folder( 3 ) );
+		foreach ( array( $a, $b ) as $id ) {
+			$row = Store::get( $id );
+			$this->assertSame( 0, $row['folder_id'] );
+			$this->assertSame( '2020-01-01 00:00:00', $row['updated_at'] );
+		}
+		$this->assertSame( 4, Store::get( $other )['folder_id'] );
+	}
+
+	public function test_code_bytes_and_get_many() {
+		$a = Store::insert( $this->row( array( 'code' => 'echo "é";' ) ) );
+		$b = Store::insert( $this->row( array( 'code' => 'echo 22;' ) ) );
+		$this->assertSame( strlen( 'echo "é";' ) + strlen( 'echo 22;' ), Store::code_bytes( array( $a, $b ) ) );
+		$this->assertSame( 0, Store::code_bytes( array( 999999 ) ) );
+		$rows = Store::get_many( array( $b, $a, 999999 ) );
+		$this->assertSame( array( $a, $b ), array_column( $rows, 'id' ) );
+		$this->assertSame( 'echo 22;', $rows[1]['code'] );
+		$this->assertSame( array(), Store::get_many( array() ) );
+	}
 }

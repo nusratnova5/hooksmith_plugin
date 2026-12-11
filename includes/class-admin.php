@@ -67,7 +67,13 @@ final class Admin {
 		wp_set_script_translations( 'hooksmith-admin', 'hooksmith', HKSM_DIR . 'languages' );
 		wp_add_inline_script(
 			'hooksmith-admin',
-			'window.hooksmithData = ' . wp_json_encode( array( 'safeModeUrl' => Runner::safe_mode_url() ) ) . ';',
+			'window.hooksmithData = ' . wp_json_encode(
+				array(
+					'safeModeUrl'      => Runner::safe_mode_url(),
+					'importRequestMax' => Transfer::import_request_max(),
+					'blogId'           => get_current_blog_id(),
+				)
+			) . ';',
 			'before'
 		);
 

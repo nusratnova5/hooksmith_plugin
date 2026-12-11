@@ -10,6 +10,11 @@
 			<directory prefix="Test_" suffix=".php">./tests/</directory>
 		</testsuite>
 	</testsuites>
+	<groups>
+		<exclude>
+			<group>perf</group>
+		</exclude>
+	</groups>
 	<php>
 		<const name="WP_TESTS_MULTISITE" value="1"/>
 	</php>

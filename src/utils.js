@@ -148,6 +148,8 @@ const FIELDS = [
 	'code',
 	'placements',
 	'enabled',
+	'folder_id',
+	'tags',
 ];
 
 /**

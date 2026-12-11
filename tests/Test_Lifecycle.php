@@ -221,12 +221,13 @@ class Test_Lifecycle extends HKSM_TestCase {
 	public function test_uninstall_removes_everything() {
 		$this->make_snippet( array( 'code' => 'echo 1;' ) );
 		update_option( 'hksm_restored', array( 1 ), false );
+		update_option( 'hksm_folders', array( 'next_id' => 2, 'items' => array( array( 'id' => 1, 'name' => 'A' ) ) ), false );
 		if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 			define( 'WP_UNINSTALL_PLUGIN', plugin_basename( HKSM_FILE ) );
 		}
 		require dirname( __DIR__ ) . '/uninstall.php';
 		$this->assertFalse( $this->table_exists() );
-		foreach ( array( 'hksm_db_version', 'hksm_compiler_version', 'hksm_recompiling', 'hksm_manifest', 'hksm_safe_mode_key', 'hksm_restored' ) as $option ) {
+		foreach ( array( 'hksm_db_version', 'hksm_compiler_version', 'hksm_recompiling', 'hksm_manifest', 'hksm_safe_mode_key', 'hksm_restored', 'hksm_folders' ) as $option ) {
 			$this->assertFalse( get_option( $option ), $option );
 		}
 		$this->assertDirectoryDoesNotExist( Compiler::dir() );
@@ -311,5 +312,59 @@ class Test_Lifecycle extends HKSM_TestCase {
 		update_option( 'hksm_restored', array( $id ), false );
 		$_GET['hksm_safe_mode'] = get_option( 'hksm_safe_mode_key' );
 		$this->assertSame( '', $this->notices() );
+	}
+
+	public function test_upgrade_from_v1_adds_columns() {
+		global $wpdb;
+		$table = Store::table();
+		try {
+			$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $table ) );
+			$wpdb->query(
+				"CREATE TABLE {$table} (
+  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  title varchar(255) NOT NULL DEFAULT '',
+  description text NOT NULL,
+  type varchar(10) NOT NULL DEFAULT 'php',
+  code longtext NOT NULL,
+  placements longtext NOT NULL,
+  enabled tinyint(1) NOT NULL DEFAULT 0,
+  file_hash char(64) NOT NULL DEFAULT '',
+  error_message text NOT NULL,
+  error_line int(11) NOT NULL DEFAULT 0,
+  error_at datetime DEFAULT NULL,
+  created_at datetime NOT NULL,
+  updated_at datetime NOT NULL,
+  PRIMARY KEY  (id),
+  KEY enabled (enabled)
+) " . $wpdb->get_charset_collate()
+			);
+			$wpdb->insert(
+				$table,
+				array(
+					'title'         => 'Old',
+					'description'   => '',
+					'code'          => 'echo 1;',
+					'placements'    => '[]',
+					'error_message' => '',
+					'created_at'    => '2026-01-01 00:00:00',
+					'updated_at'    => '2026-01-01 00:00:00',
+				)
+			);
+			$id = (int) $wpdb->insert_id;
+			update_option( 'hksm_db_version', '1' );
+
+			\Hooksmith\maybe_upgrade();
+
+			$this->assertSame( '2', get_option( 'hksm_db_version' ) );
+			$row = Store::get( $id );
+			$this->assertSame( 0, $row['folder_id'] );
+			$this->assertSame( array(), $row['tags'] );
+			$this->assertSame( 'Old', $row['title'] );
+			$index = $wpdb->get_results( $wpdb->prepare( 'SHOW INDEX FROM %i WHERE Key_name = %s', $table, 'folder_id' ) );
+			$this->assertNotEmpty( $index );
+		} finally {
+			$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $table ) );
+			\Hooksmith\setup_site();
+		}
 	}
 }

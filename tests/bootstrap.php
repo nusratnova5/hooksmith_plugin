@@ -33,3 +33,4 @@ tests_add_filter(
 
 require getenv( 'WP_PHPUNIT__DIR' ) . '/includes/bootstrap.php';
 require __DIR__ . '/class-hksm-testcase.php';
+require __DIR__ . '/class-hksm-perf-data.php';

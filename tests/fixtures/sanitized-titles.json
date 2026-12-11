@@ -1,0 +1,98 @@
+[
+    [
+        "Add <meta> tag",
+        "Add tag"
+    ],
+    [
+        "<b>Bold</b> title",
+        "Bold title"
+    ],
+    [
+        "x <script>alert(1)</script> y",
+        "x y"
+    ],
+    [
+        "a < b",
+        "a &lt; b"
+    ],
+    [
+        "Fish & Chips < 5",
+        "Fish & Chips &lt; 5"
+    ],
+    [
+        "Half <b",
+        "Half &lt;b"
+    ],
+    [
+        "Tom's \"quote\" <i>x</i>",
+        "Tom's \"quote\" x"
+    ],
+    [
+        "a > b",
+        "a > b"
+    ],
+    [
+        "  double   spaces\tand\ttabs  ",
+        "double spaces and tabs"
+    ],
+    [
+        "line\nbreak\r\nhere",
+        "line break here"
+    ],
+    [
+        "Promo %20 code",
+        "Promo code"
+    ],
+    [
+        "50%OFF banner",
+        "50%OFF banner"
+    ],
+    [
+        "100%ab off",
+        "100 off"
+    ],
+    [
+        "%%41 left",
+        "% left"
+    ],
+    [
+        "%2",
+        "%2"
+    ],
+    [
+        "Café ☕ 😀",
+        "Café ☕ 😀"
+    ],
+    [
+        "Tom & Jerry",
+        "Tom & Jerry"
+    ],
+    [
+        "a < b & c",
+        "a &lt; b &amp; c"
+    ],
+    [
+        "x < 'y' &amp; z",
+        "x &lt; &#039;y&#039; &amp; z"
+    ],
+    [
+        "",
+        ""
+    ],
+    [
+        "  ",
+        ""
+    ],
+    [
+        "<p>",
+        ""
+    ],
+    [
+        "One <!-- note --> two",
+        "One two"
+    ],
+    [
+        "Mixed <B>Case</B> %7E tilde",
+        "Mixed Case tilde"
+    ]
+]

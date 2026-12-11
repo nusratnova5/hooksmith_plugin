@@ -70,6 +70,42 @@ abstract class HKSM_TestCase extends WP_UnitTestCase {
 		return $id;
 	}
 
+	/**
+	 * Send a request to a hooksmith/v1 route.
+	 */
+	protected function rest( string $method, string $route, array $body = array(), array $query = array() ): WP_REST_Response {
+		$request = new WP_REST_Request( $method, '/hooksmith/v1' . $route );
+		if ( $query ) {
+			$request->set_query_params( $query );
+		}
+		if ( $body ) {
+			$request->set_header( 'Content-Type', 'application/json' );
+			$request->set_body( wp_json_encode( $body ) );
+		}
+		return rest_do_request( $request );
+	}
+
+	/**
+	 * Log in as a new administrator (super admin on multisite).
+	 */
+	protected function login_admin(): int {
+		$id = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		if ( is_multisite() ) {
+			grant_super_admin( $id );
+		}
+		wp_set_current_user( $id );
+		return $id;
+	}
+
+	/**
+	 * Log in as a user who must be refused: an editor, or a plain administrator on multisite.
+	 */
+	protected function login_refused(): int {
+		$id = self::factory()->user->create( array( 'role' => is_multisite() ? 'administrator' : 'editor' ) );
+		wp_set_current_user( $id );
+		return $id;
+	}
+
 	protected function snippet_path( int $id ): string {
 		$row = Store::get( $id );
 		return Compiler::path( Compiler::filename( $id, $row['file_hash'] ) );

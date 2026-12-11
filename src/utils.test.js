@@ -106,3 +106,23 @@ describe( 'presetIndex', () => {
 		).toBe( custom );
 	} );
 } );
+
+describe( 'isDirty with Phase 2a fields', () => {
+	it( 'is dirty when only tags change', () => {
+		const saved = {
+			title: 'a',
+			description: '',
+			type: 'css',
+			code: '',
+			placements: [],
+			enabled: true,
+			folder_id: 0,
+			tags: [ 'x' ],
+		};
+		expect( isDirty( saved, { ...saved, tags: [ 'x', 'y' ] } ) ).toBe(
+			true
+		);
+		expect( isDirty( saved, { ...saved, folder_id: 3 } ) ).toBe( true );
+		expect( isDirty( saved, { ...saved } ) ).toBe( false );
+	} );
+} );

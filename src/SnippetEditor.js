@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from '@wordpress/element';
 import apiFetch from '@wordpress/api-fetch';
 import {
 	Button,
+	FormTokenField,
 	Notice,
 	SelectControl,
 	Spinner,
@@ -16,6 +17,7 @@ import {
 import CodeEditor from './CodeEditor';
 import PlacementsField from './PlacementsField';
 import { TYPES, defaultPlacements, errorFromResponse, isDirty } from './utils';
+import { folderOrNone, folderToSend, normalizeTags } from './list';
 
 const FIELDS = [
 	'title',
@@ -24,6 +26,8 @@ const FIELDS = [
 	'code',
 	'placements',
 	'enabled',
+	'folder_id',
+	'tags',
 ];
 
 function toDraft( row ) {
@@ -37,12 +41,18 @@ const EMPTY = {
 	code: '',
 	placements: defaultPlacements( 'php' ),
 	enabled: true,
+	folder_id: 0,
+	tags: [],
 };
 
 export default function SnippetEditor( {
 	id,
+	folders,
+	tags,
 	listEnabled,
 	onSaved,
+	onChanged,
+	onDuplicated,
 	onDeleted,
 	onDirtyChange,
 } ) {
@@ -104,7 +114,14 @@ export default function SnippetEditor( {
 				? `/hooksmith/v1/snippets/${ id }`
 				: '/hooksmith/v1/snippets',
 			method: id ? 'PUT' : 'POST',
-			data: draft,
+			data: {
+				...draft,
+				folder_id: folderToSend(
+					draft.folder_id,
+					saved ? saved.folder_id : null,
+					folders
+				),
+			},
 		} )
 			.then( ( row ) => {
 				setSaved( row );
@@ -147,6 +164,34 @@ export default function SnippetEditor( {
 		setBusy( true );
 		apiFetch( { path: `/hooksmith/v1/snippets/${ id }`, method: 'DELETE' } )
 			.then( () => onDeleted( id ) )
+			.catch( ( err ) => {
+				setError( errorFromResponse( err ) );
+				setBusy( false );
+			} );
+	};
+
+	const clearError = () => {
+		setBusy( true );
+		apiFetch( {
+			path: `/hooksmith/v1/snippets/${ id }`,
+			method: 'PUT',
+			data: { clear_error: true },
+		} )
+			.then( ( row ) => {
+				setSaved( row );
+				onChanged();
+			} )
+			.catch( ( err ) => setError( errorFromResponse( err ) ) )
+			.finally( () => setBusy( false ) );
+	};
+
+	const duplicate = () => {
+		setBusy( true );
+		apiFetch( {
+			path: `/hooksmith/v1/snippets/${ id }/duplicate`,
+			method: 'POST',
+		} )
+			.then( onDuplicated )
 			.catch( ( err ) => {
 				setError( errorFromResponse( err ) );
 				setBusy( false );
@@ -224,7 +269,17 @@ export default function SnippetEditor( {
 				</Notice>
 			) }
 			{ ! error && runtimeError && (
-				<Notice status="warning" isDismissible={ false }>
+				<Notice
+					status="warning"
+					isDismissible={ false }
+					actions={ [
+						{
+							label: __( 'Clear error', 'hooksmith' ),
+							onClick: clearError,
+							disabled: busy,
+						},
+					] }
+				>
 					{ sprintf(
 						/* translators: 1: line number, 2: error message. */
 						__( 'Last error (line %1$d): %2$s', 'hooksmith' ),
@@ -253,6 +308,42 @@ export default function SnippetEditor( {
 				onChange={ ( placements ) => set( { placements } ) }
 			/>
 
+			<div className="hksm-editor-meta">
+				<SelectControl
+					__next40pxDefaultSize
+					__nextHasNoMarginBottom
+					label={ __( 'Folder', 'hooksmith' ) }
+					value={ String( folderOrNone( draft.folder_id, folders ) ) }
+					options={ [
+						{ label: __( 'No folder', 'hooksmith' ), value: '0' },
+						...folders.map( ( f ) => ( {
+							label: f.name,
+							value: String( f.id ),
+						} ) ),
+					] }
+					onChange={ ( value ) =>
+						set( { folder_id: Number( value ) } )
+					}
+				/>
+				<FormTokenField
+					__next40pxDefaultSize
+					__nextHasNoMarginBottom
+					label={ __( 'Tags', 'hooksmith' ) }
+					value={ draft.tags }
+					suggestions={ tags }
+					maxLength={ 20 }
+					onChange={ ( tokens ) =>
+						set( {
+							tags: normalizeTags(
+								tokens.map( ( t ) =>
+									typeof t === 'string' ? t : t.value
+								)
+							),
+						} )
+					}
+				/>
+			</div>
+
 			<TextareaControl
 				__nextHasNoMarginBottom
 				label={ __( 'Description', 'hooksmith' ) }
@@ -270,6 +361,17 @@ export default function SnippetEditor( {
 						onClick={ remove }
 					>
 						{ __( 'Delete', 'hooksmith' ) }
+					</Button>
+				) }
+				{ id > 0 && (
+					<Button
+						variant="secondary"
+						disabled={ busy || dirty }
+						onClick={ duplicate }
+					>
+						{ dirty
+							? __( 'Save first to duplicate', 'hooksmith' )
+							: __( 'Duplicate', 'hooksmith' ) }
 					</Button>
 				) }
 				<Button
