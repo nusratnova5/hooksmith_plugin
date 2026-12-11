@@ -128,6 +128,29 @@ final class Store {
 	}
 
 	/**
+	 * Point a snippet at a recompiled file, only if it still points at $from: a save that replaced the file
+	 * meanwhile wins. Leaves updated_at alone, since the snippet itself did not change.
+	 *
+	 * @param int    $id   Snippet id.
+	 * @param string $from Hash the caller compiled from.
+	 * @param string $to   New hash.
+	 * @return bool Whether the row was changed.
+	 */
+	public static function swap_hash( int $id, string $from, string $to ): bool {
+		global $wpdb;
+		return 1 === $wpdb->update(
+			self::table(),
+			array( 'file_hash' => $to ),
+			array(
+				'id'        => $id,
+				'file_hash' => $from,
+			),
+			array( '%s' ),
+			array( '%d', '%s' )
+		);
+	}
+
+	/**
 	 * Get one snippet.
 	 *
 	 * @param int $id Snippet id.
@@ -154,6 +177,30 @@ final class Store {
 			ARRAY_A
 		);
 		return array_map( array( self::class, 'hydrate' ), $rows ? $rows : array() );
+	}
+
+	/**
+	 * Enabled PHP snippets with their code, for the name-clash check on save.
+	 *
+	 * @param int $except Snippet id to leave out (0 for none).
+	 * @return array<int,array{id:int,title:string,code:string}>
+	 */
+	public static function enabled_php( int $except ): array {
+		global $wpdb;
+		$rows = $wpdb->get_results(
+			$wpdb->prepare( 'SELECT id, title, code FROM %i WHERE enabled = %d AND type = %s AND id <> %d ORDER BY id ASC', self::table(), 1, 'php', $except ),
+			ARRAY_A
+		);
+		return array_map(
+			static function ( array $row ): array {
+				return array(
+					'id'    => (int) $row['id'],
+					'title' => (string) $row['title'],
+					'code'  => (string) $row['code'],
+				);
+			},
+			$rows ? $rows : array()
+		);
 	}
 
 	/**
@@ -212,9 +259,42 @@ final class Store {
 	}
 
 	/**
+	 * Name of the database lock rebuilds take turns on. Lock names are server-wide, so the database is part of
+	 * it; md5 keeps it under MySQL's 64-character limit.
+	 */
+	public static function manifest_lock(): string {
+		return 'hksm_manifest_' . md5( DB_NAME . '.' . self::table() );
+	}
+
+	/**
 	 * Rebuild the autoloaded manifest: enabled snippets with a compiled file, in run order.
 	 */
 	public static function rebuild_manifest(): void {
+		global $wpdb;
+		// Requests that rebuild at once (an admin save and a front-end auto-disable) take turns, so each reads the
+		// table after the previous one wrote and an older list never lands last. MySQL frees the lock if the
+		// request dies. Without it (timed out, or unsupported) the rebuild runs anyway, as before. Some databases
+		// reject GET_LOCK (Percona XtraDB Cluster in its default strict mode): that must not log or print an error
+		// on every rebuild, or end up inside a REST response when WP_DEBUG_DISPLAY is on.
+		$lock       = self::manifest_lock();
+		$suppressed = $wpdb->suppress_errors( true );
+		$locked     = '1' === (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, %d )', $lock, 5 ) );
+		$wpdb->suppress_errors( $suppressed );
+		try {
+			self::write_manifest();
+		} finally {
+			if ( $locked ) {
+				$suppressed = $wpdb->suppress_errors( true );
+				$wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK( %s )', $lock ) );
+				$wpdb->suppress_errors( $suppressed );
+			}
+		}
+	}
+
+	/**
+	 * Read the enabled snippets and write the manifest.
+	 */
+	private static function write_manifest(): void {
 		global $wpdb;
 		$rows = $wpdb->get_results(
 			$wpdb->prepare(
@@ -252,7 +332,12 @@ final class Store {
 	 * @return array<int,array{id:int,type:string,placements:array<int,array<string,mixed>>,hash:string}>
 	 */
 	public static function manifest(): array {
-		$manifest = get_option( 'hksm_manifest', array() );
+		$manifest = get_option( 'hksm_manifest' );
+		if ( ! is_array( $manifest ) ) {
+			// Missing or damaged (a database restore or migration without it): rebuild once rather than run nothing.
+			self::rebuild_manifest();
+			$manifest = get_option( 'hksm_manifest' );
+		}
 		return is_array( $manifest ) ? $manifest : array();
 	}
 

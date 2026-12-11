@@ -292,4 +292,54 @@ class Test_Rest extends HKSM_TestCase {
 		wp_set_current_user( $site_admin );
 		$this->assertSame( 403, $this->request( 'GET', '/snippets' )->get_status() );
 	}
+
+	public function test_existing_function_name_is_rejected_when_it_would_run() {
+		$this->as_admin();
+		$response = $this->request( 'POST', '/snippets', array( 'code' => 'function get_bloginfo() {}' ) );
+		$this->assertSame( 422, $response->get_status() );
+		$this->assertSame( 'hksm_redeclare', $response->get_data()['code'] );
+		$this->assertSame( array(), Store::all() );
+
+		// A disabled snippet never runs, so it may be saved, but not switched on.
+		$response = $this->request( 'POST', '/snippets', array( 'code' => 'function get_bloginfo() {}', 'enabled' => false ) );
+		$this->assertSame( 201, $response->get_status() );
+		$id = $response->get_data()['id'];
+		$this->assertSame( 422, $this->request( 'PUT', '/snippets/' . $id, array( 'enabled' => true ) )->get_status() );
+		$this->assertFalse( Store::get( $id )['enabled'] );
+	}
+
+	public function test_name_declared_by_another_enabled_snippet_is_rejected() {
+		$this->as_admin();
+		$this->assertSame( 201, $this->request( 'POST', '/snippets', array( 'title' => 'Helpers', 'code' => 'function hksm_t_rest_shared() {}' ) )->get_status() );
+
+		$response = $this->request( 'POST', '/snippets', array( 'title' => 'Second', 'code' => "echo 1;\nfunction hksm_t_rest_shared() {}" ) );
+		$this->assertSame( 422, $response->get_status() );
+		$this->assertSame( 'hksm_redeclare', $response->get_data()['code'] );
+		$this->assertSame( 2, $response->get_data()['data']['line'] );
+		$this->assertStringContainsString( '"Helpers"', $response->get_data()['message'] );
+		$this->assertCount( 1, Store::all() );
+	}
+
+	public function test_clash_with_another_snippet_blocks_enabling_until_it_is_off() {
+		$this->as_admin();
+		$first  = $this->request( 'POST', '/snippets', array( 'code' => 'class Hksm_T_Rest_C {}' ) )->get_data()['id'];
+		$second = $this->request( 'POST', '/snippets', array( 'code' => 'class Hksm_T_Rest_C {}', 'enabled' => false ) );
+		$this->assertSame( 201, $second->get_status(), 'A disabled snippet never runs, so it may be saved.' );
+		$second = $second->get_data()['id'];
+
+		$this->assertSame( 422, $this->request( 'PUT', '/snippets/' . $second, array( 'enabled' => true ) )->get_status() );
+		$this->assertFalse( Store::get( $second )['enabled'] );
+
+		$this->request( 'PUT', '/snippets/' . $first, array( 'enabled' => false ) );
+		$this->assertSame( 200, $this->request( 'PUT', '/snippets/' . $second, array( 'enabled' => true ) )->get_status() );
+	}
+
+	public function test_snippet_does_not_clash_with_itself_or_guarded_copies() {
+		$this->as_admin();
+		$guarded = "if ( ! function_exists( 'hksm_t_rest_g' ) ) { function hksm_t_rest_g() {} }";
+		$id      = $this->request( 'POST', '/snippets', array( 'code' => 'function hksm_t_rest_self() {}' ) )->get_data()['id'];
+		$this->assertSame( 200, $this->request( 'PUT', '/snippets/' . $id, array( 'code' => "function hksm_t_rest_self() {}\n// edited" ) )->get_status() );
+		$this->assertSame( 201, $this->request( 'POST', '/snippets', array( 'code' => $guarded ) )->get_status() );
+		$this->assertSame( 201, $this->request( 'POST', '/snippets', array( 'code' => $guarded ) )->get_status() );
+	}
 }

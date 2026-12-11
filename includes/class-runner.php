@@ -214,7 +214,7 @@ final class Runner {
 		);
 		try {
 			if ( ! is_file( $path ) || hash_file( 'sha256', $path ) !== $hash ) {
-				$path = self::restore( $id );
+				$path = self::restore( $id, $hash );
 				if ( null === $path ) {
 					return null;
 				}
@@ -257,7 +257,9 @@ final class Runner {
 
 	/**
 	 * Disable the snippet behind a fatal error: the one running, or else the one whose file the error is in
-	 * (a closure the snippet registered can fail after it returned). Idempotent per request.
+	 * (a closure the snippet registered can fail after it returned), or else the one nearest the error in the
+	 * stack trace PHP puts in the message of an uncaught throwable (that closure called code that failed
+	 * elsewhere, such as a core function given a bad argument). Idempotent per request.
 	 *
 	 * @param array<string,mixed> $error Error from error_get_last() or WordPress's fatal handler.
 	 * @return int|null The disabled snippet's id, or null when the error is not a snippet's.
@@ -266,20 +268,35 @@ final class Runner {
 		if ( self::$fatal_handled || ! ( (int) ( $error['type'] ?? 0 ) & self::FATALS ) ) {
 			return null;
 		}
-		$file = (string) ( $error['file'] ?? '' );
+		$file  = (string) ( $error['file'] ?? '' );
+		$fline = (int) ( $error['line'] ?? 0 );
 		if ( null !== self::$current ) {
 			$id   = self::$current['id'];
 			$path = self::$current['path'];
 		} else {
 			$id   = self::snippet_of_file( $file );
 			$path = $file;
+			// Trace lines look like "#0 /path/to/file.php(12): function()", nearest the error first. Only an uncaught
+			// throwable's message carries a trace; any other fatal's message is free text and is not read for frames.
+			$message = (string) ( $error['message'] ?? '' );
+			if ( null === $id && 0 === strpos( $message, 'Uncaught ' ) && preg_match_all( '/^#\d+ ([^\n(]+?\.php)\((\d+)\): /m', $message, $frames, PREG_SET_ORDER ) ) {
+				foreach ( $frames as $frame ) {
+					$id = self::snippet_of_file( $frame[1] );
+					if ( null !== $id ) {
+						$path  = $frame[1];
+						$file  = $frame[1];
+						$fline = (int) $frame[2];
+						break;
+					}
+				}
+			}
 		}
 		if ( null === $id ) {
 			return null;
 		}
 		self::$fatal_handled = true;
 
-		$line = self::same_file( $path, $file ) ? Compiler::editor_line( (int) ( $error['line'] ?? 0 ) ) : 0;
+		$line = self::same_file( $path, $file ) ? Compiler::editor_line( $fline ) : 0;
 		Store::record_error( $id, (string) ( $error['message'] ?? '' ), $line, true );
 		Store::rebuild_manifest();
 		return $id;
@@ -294,13 +311,41 @@ final class Runner {
 			return;
 		}
 
-		if ( null !== self::handle_fatal( $error ) ) {
+		$id = self::handle_fatal( $error );
+		if ( null !== $id ) {
+			// WordPress shows no error page once a page has started printing, so the cut-off page says why it stopped.
+			if ( self::prints_html() ) {
+				echo fatal_notice( $id ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped in fatal_notice().
+			}
 			return;
 		}
 		$compile = Compiler::fatal_error( $error );
 		if ( null !== $compile ) {
 			send_error_json( $compile );
 		}
+	}
+
+	/**
+	 * Whether this response is an HTML page, where a notice can be added: not JSON, Ajax, cron, REST, XML-RPC,
+	 * WP-CLI, or a response sent with another content type (feeds, sitemaps, files).
+	 *
+	 * @param string[]|null $headers Response headers; null reads headers_list(), which also lists headers already
+	 *                               sent (but is always empty under the PHP command line, hence the parameter).
+	 */
+	public static function prints_html( ?array $headers = null ): bool {
+		$other = wp_is_json_request() || wp_doing_ajax() || wp_doing_cron()
+			|| ( defined( 'REST_REQUEST' ) && REST_REQUEST )
+			|| ( defined( 'XMLRPC_REQUEST' ) && XMLRPC_REQUEST )
+			|| ( defined( 'WP_CLI' ) && WP_CLI );
+		if ( $other ) {
+			return false;
+		}
+		foreach ( $headers ?? headers_list() as $header ) {
+			if ( 0 === stripos( $header, 'content-type:' ) ) {
+				return false !== stripos( $header, 'text/html' );
+			}
+		}
+		return true; // PHP's default content type.
 	}
 
 	/**
@@ -408,24 +453,45 @@ final class Runner {
 	/**
 	 * Recompile a missing or modified file from the database.
 	 *
-	 * @param int $id Snippet id.
+	 * The manifest can also be behind the table: two requests that rebuild it at once can leave the older list.
+	 * Then the row's own file is current, or the row no longer runs, and the manifest is rebuilt instead, so the
+	 * stale entry is not met again on every request.
+	 *
+	 * @param int    $id       Snippet id.
+	 * @param string $expected Hash the manifest expected.
 	 * @return string|null New path, or null when it could not be restored.
 	 */
-	private static function restore( int $id ): ?string {
+	private static function restore( int $id, string $expected ): ?string {
 		$row = Store::get( $id );
-		if ( ! $row ) {
+		if ( ! $row || ! $row['enabled'] ) {
+			Store::rebuild_manifest();
 			return null;
+		}
+
+		$hash = (string) $row['file_hash'];
+		$own  = Compiler::path( Compiler::filename( $id, $hash ) );
+		if ( '' !== $hash && $hash !== $expected && is_file( $own ) && hash_file( 'sha256', $own ) === $hash ) {
+			Store::rebuild_manifest();
+			return $own;
 		}
 
 		$result = Compiler::compile( $id, (string) $row['type'], (string) $row['code'] );
 		if ( is_wp_error( $result ) ) {
-			$data = $result->get_error_data();
-			Store::record_error( $id, $result->get_error_message(), (int) ( is_array( $data ) ? ( $data['line'] ?? 0 ) : 0 ), false );
+			// Code the compiler rejects (after a PHP upgrade, say) stays rejected: switch the snippet off so it is
+			// not compiled again on every request. A write failure clears once the folder is writable, so it stays on.
+			$disable = 'hksm_write_failed' !== $result->get_error_code();
+			$data    = $result->get_error_data();
+			Store::record_error( $id, $result->get_error_message(), (int) ( is_array( $data ) ? ( $data['line'] ?? 0 ) : 0 ), $disable );
+			if ( $disable ) {
+				Store::rebuild_manifest();
+			}
 			return null;
 		}
 
-		if ( $result['hash'] !== $row['file_hash'] ) {
-			Store::update( $id, array( 'file_hash' => $result['hash'] ) );
+		if ( $result['hash'] !== $hash ) {
+			Store::swap_hash( $id, $hash, $result['hash'] ); // A save that replaced the file meanwhile wins.
+		}
+		if ( $result['hash'] !== $expected ) {
 			Store::rebuild_manifest();
 		}
 
@@ -515,7 +581,11 @@ final class Runner {
 				'expires'  => $expires,
 				'path'     => '/', // Site-wide: COOKIEPATH misses wp-admin when WordPress lives in a subdirectory.
 				'httponly' => true,
-				'samesite' => 'Strict',
+				// Lax, not Strict: a link opened from email or chat lands on wp-admin, which redirects a logged-out
+				// admin to wp-login.php, and browsers drop a Strict cookie on that cross-site redirect, so snippets
+				// would run on the login page. The cookie only switches snippets off, so sending it on top-level
+				// navigations from other sites gives an attacker nothing.
+				'samesite' => 'Lax',
 				'secure'   => is_ssl(),
 			)
 		);

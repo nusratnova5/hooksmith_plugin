@@ -92,6 +92,105 @@ class Test_Store extends WP_UnitTestCase {
 		$this->assertContains( $autoload, array( 'yes', 'on' ) );
 	}
 
+	/**
+	 * Two requests rebuilding at once, such as a front-end auto-disable and an admin save. If the admin's rebuild
+	 * can run between the other's read of the table and its write, the older list lands last and a disabled
+	 * snippet keeps running. A second database session plays the concurrent request: it must not get the lock
+	 * at either point, and gets it once the rebuild is done.
+	 *
+	 * (The table itself can't be shared with that session: the test suite makes it a temporary table.)
+	 */
+	public function test_concurrent_rebuild_cannot_run_between_read_and_write() {
+		Store::insert( $this->row() );
+		$other = new wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
+		$lock  = Store::manifest_lock();
+		$try   = static function () use ( $other, $lock ): bool {
+			$got = '1' === (string) $other->get_var( $other->prepare( 'SELECT GET_LOCK( %s, 0 )', $lock ) );
+			if ( $got ) {
+				$other->query( $other->prepare( 'SELECT RELEASE_LOCK( %s )', $lock ) );
+			}
+			return $got;
+		};
+		$during = array();
+		$read   = static function ( $query ) use ( $try, &$during ) {
+			if ( 0 === strpos( ltrim( (string) $query ), 'SELECT id, type, placements, file_hash FROM' ) ) {
+				$during['read'] = $try();
+			}
+			return $query;
+		};
+		$write  = static function ( $value ) use ( $try, &$during ) {
+			$during['write'] = $try();
+			return $value;
+		};
+		add_filter( 'query', $read );
+		add_filter( 'pre_update_option_hksm_manifest', $write );
+		try {
+			Store::rebuild_manifest();
+		} finally {
+			remove_filter( 'query', $read );
+			remove_filter( 'pre_update_option_hksm_manifest', $write );
+		}
+
+		$this->assertSame(
+			array(
+				'read'  => false,
+				'write' => false,
+			),
+			$during,
+			'Another request could rebuild between this read and write.'
+		);
+		$this->assertTrue( $try(), 'The lock is released once the manifest is written.' );
+		$this->assertCount( 1, Store::manifest() );
+		$other->close();
+	}
+
+	/**
+	 * Percona XtraDB Cluster's default strict mode rejects GET_LOCK. Stand in for it with a query MySQL rejects.
+	 */
+	public function test_rebuild_without_lock_support_runs_silently() {
+		global $wpdb;
+		Store::insert( $this->row() );
+		$reject = static function ( $query ) {
+			return 0 === strpos( (string) $query, 'SELECT GET_LOCK(' ) ? 'SELECT HKSM_NO_SUCH_LOCK_FUNCTION()' : $query;
+		};
+		$logged = array();
+		$log    = static function ( $query ) use ( &$logged ) {
+			$logged[] = $query;
+			return $query;
+		};
+		$shown = $wpdb->show_errors( true );
+		add_filter( 'query', $reject );
+		add_filter( 'query', $log, 20 );
+		ob_start();
+		try {
+			Store::rebuild_manifest();
+		} finally {
+			$printed = ob_get_clean();
+			remove_filter( 'query', $reject );
+			remove_filter( 'query', $log, 20 );
+			$wpdb->show_errors( $shown );
+		}
+
+		$this->assertSame( '', $printed, 'No database error is printed.' );
+		$this->assertContains( 'SELECT HKSM_NO_SUCH_LOCK_FUNCTION()', $logged, 'The lock query did run and fail.' );
+		$this->assertEmpty( preg_grep( '/RELEASE_LOCK/', $logged ), 'A lock never taken is not released.' );
+		$this->assertCount( 1, Store::manifest(), 'The manifest is still rebuilt.' );
+		$this->assertFalse( $wpdb->suppress_errors, 'Error suppression is restored.' );
+	}
+
+	public function test_swap_hash_only_replaces_the_expected_hash() {
+		$id = Store::insert( array_merge( $this->row(), array( 'file_hash' => str_repeat( 'a', 64 ) ) ) );
+		global $wpdb;
+		$wpdb->update( Store::table(), array( 'updated_at' => '2020-01-01 00:00:00' ), array( 'id' => $id ) );
+
+		$this->assertFalse( Store::swap_hash( $id, str_repeat( 'c', 64 ), str_repeat( 'b', 64 ) ), 'Another request already replaced it.' );
+		$this->assertSame( str_repeat( 'a', 64 ), Store::get( $id )['file_hash'] );
+
+		$this->assertTrue( Store::swap_hash( $id, str_repeat( 'a', 64 ), str_repeat( 'b', 64 ) ) );
+		$this->assertSame( str_repeat( 'b', 64 ), Store::get( $id )['file_hash'] );
+		$this->assertSame( '2020-01-01 00:00:00', Store::get( $id )['updated_at'] );
+	}
+
 	public function test_setup_site_creates_key() {
 		$key = get_option( 'hksm_safe_mode_key' );
 		$this->assertSame( 32, strlen( $key ) );

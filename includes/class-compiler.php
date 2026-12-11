@@ -24,6 +24,17 @@ final class Compiler {
 	const HEADER_LINES = 4;
 
 	/**
+	 * Version of the compiled file format. Bump it whenever build() output changes: every snippet is then
+	 * recompiled on upgrade, so none keeps old behavior or old line mapping.
+	 */
+	const VERSION = '1';
+
+	/**
+	 * Age in seconds after which a leftover temp file is deleted.
+	 */
+	const TEMP_TTL = 3600;
+
+	/**
 	 * Set while a temp file is being syntax-checked, so a compile-time fatal can be reported.
 	 *
 	 * @var array{tmp:string}|null
@@ -107,7 +118,9 @@ final class Compiler {
 			return $scan;
 		}
 
-		return $guard . "return static function ( ...\$args ) {\n" . $code . ( $scan ? '<?php' : '' ) . "\n};\n";
+		// The once-per-request declaration flags share the opening line, so HEADER_LINES stays the same.
+		$open = 'return static function ( ...$args ) {' . ( $scan['guarded'] ? ' static $hksm_declared = array();' : '' ) . "\n";
+		return $guard . $open . $scan['code'] . ( $scan['html_end'] ? '<?php' : '' ) . "\n};\n";
 	}
 
 	/**
@@ -126,7 +139,9 @@ final class Compiler {
 
 		$hash = hash( 'sha256', $content );
 		$file = self::filename( $id, $hash );
-		$tmp  = self::path( $file ) . '.tmp';
+		// Its own temp name: concurrent requests can restore the same file (after a migration, say), and must not
+		// write over each other's half-checked file. random_bytes() because a restore can run before pluggable.php.
+		$tmp = self::path( $file ) . '.' . bin2hex( random_bytes( 6 ) ) . '.tmp';
 
 		$written = self::write_checked( $tmp, $type, $content );
 		if ( is_wp_error( $written ) ) {
@@ -164,6 +179,86 @@ final class Compiler {
 		$written = self::write_checked( $tmp, $type, $content );
 		self::discard( $tmp );
 		return is_wp_error( $written ) ? $written : true;
+	}
+
+	/**
+	 * Reject functions and classes whose names are taken: declaring them again is a fatal error that no syntax
+	 * check can see.
+	 *
+	 * - Top-level names that already exist in WordPress, a plugin or the theme. A declaration inside a block,
+	 *   usually a function_exists() check, is left alone.
+	 * - Names another enabled snippet declares too. Snippets do not run while the editor saves, so their code is
+	 *   read instead. Two guarded declarations are fine; a guard does not help when the other one is unguarded,
+	 *   because whichever snippet runs second fails.
+	 *
+	 * Kept out of compile(): once a snippet has run its own names exist, and restoring its file must not fail on them.
+	 *
+	 * @param string                                             $type   php|css|js|html.
+	 * @param string                                             $code   The code as typed.
+	 * @param array<int,array{id:int,title:string,code:string}> $others Other enabled PHP snippets.
+	 * @return true|\WP_Error
+	 */
+	public static function check_names( string $type, string $code, array $others = array() ) {
+		if ( 'php' !== $type ) {
+			return true;
+		}
+		$scan = self::scan( self::normalize( $code ) );
+		if ( is_wp_error( $scan ) ) {
+			return $scan;
+		}
+		foreach ( $scan['declared'] as $declared ) {
+			if ( ! $declared['top'] ) {
+				continue;
+			}
+			$name   = $declared['name'];
+			$exists = 'function' === $declared['kind']
+				? function_exists( $name )
+				: class_exists( $name, false ) || interface_exists( $name, false ) || trait_exists( $name, false );
+			if ( $exists ) {
+				return self::code_error(
+					'hksm_redeclare',
+					sprintf(
+						/* translators: 1: function or class name, 2: line number in the editor. */
+						__( '"%1$s" already exists on this site (line %2$d). Rename it, or wrap it in a function_exists() or class_exists() check.', 'hooksmith' ),
+						$name,
+						$declared['line']
+					),
+					$declared['line']
+				);
+			}
+		}
+
+		$taken = array(); // Lowercased "kind name" => declarations in other snippets.
+		foreach ( $others as $other ) {
+			$other_scan = self::scan( self::normalize( (string) $other['code'] ) );
+			if ( is_wp_error( $other_scan ) ) {
+				continue; // It cannot have been compiled, so it never runs.
+			}
+			foreach ( $other_scan['declared'] as $declared ) {
+				$taken[ $declared['kind'] . ' ' . strtolower( $declared['name'] ) ][] = array(
+					'top'   => $declared['top'],
+					'title' => '' === (string) $other['title'] ? '#' . (int) $other['id'] : (string) $other['title'],
+				);
+			}
+		}
+		foreach ( $scan['declared'] as $declared ) {
+			foreach ( $taken[ $declared['kind'] . ' ' . strtolower( $declared['name'] ) ] ?? array() as $other ) {
+				if ( $declared['top'] || $other['top'] ) {
+					return self::code_error(
+						'hksm_redeclare',
+						sprintf(
+							/* translators: 1: function or class name, 2: snippet title, 3: line number in the editor. */
+							__( '"%1$s" is also declared by the enabled snippet "%2$s" (line %3$d). Rename one of them, or wrap both in a function_exists() or class_exists() check.', 'hooksmith' ),
+							$declared['name'],
+							$other['title'],
+							$declared['line']
+						),
+						$declared['line']
+					);
+				}
+			}
+		}
+		return true;
 	}
 
 	/**
@@ -206,14 +301,14 @@ final class Compiler {
 		}
 		// $compiling stays set: the request is ending, and on_fatal_args() still needs to see it.
 		self::discard( self::$compiling['tmp'] );
-		$line = self::editor_line( (int) ( $error['line'] ?? 0 ) );
+		list( $message, $line ) = self::php_message( (string) ( $error['message'] ?? '' ), (int) ( $error['line'] ?? 0 ) );
 
 		return new \WP_Error(
 			'hksm_syntax_error',
 			sprintf(
 				/* translators: 1: PHP error message, 2: line number in the editor. */
 				__( 'Snippet could not be saved: %1$s (line %2$d).', 'hooksmith' ),
-				(string) ( $error['message'] ?? '' ),
+				$message,
 				$line
 			),
 			array(
@@ -239,28 +334,94 @@ final class Compiler {
 	}
 
 	/**
-	 * Reject statements that cannot live inside a function, and tell whether the code ends in HTML mode.
+	 * Reject statements that cannot live inside a function, tell whether the code ends in HTML mode,
+	 * and make top-level named declarations run once per request.
+	 *
+	 * Inside the snippet's closure a named function or class is declared each time the closure runs, so a
+	 * hook firing twice would end in "Cannot redeclare". Each top-level declaration is wrapped in a flag, on
+	 * the same lines so editor line numbers do not move. The first run still declares unconditionally: a
+	 * name clash with other code stays a loud fatal instead of silently using someone else's function.
+	 *
+	 * A declaration counts as "top" (always declared) unless it sits in a block, follows a brace-less
+	 * if/else/loop head, is inside an alternative-syntax block (if: ... endif;), or comes after an early
+	 * return that checks its own name: "if ( function_exists( 'x' ) ) return;" (or "{ ...; return; }"), where
+	 * the condition is one positive *_exists() call with a literal name, or several joined by "||". Any other
+	 * return guards nothing: the declaration still runs whenever that return does not.
 	 *
 	 * @param string $code Normalized code.
-	 * @return bool|\WP_Error True when the code ends outside PHP mode.
+	 * @return array{code:string,html_end:bool,guarded:bool,declared:array<int,array{kind:string,name:string,line:int,top:bool}>}|\WP_Error
 	 */
 	private static function scan( string $code ) {
-		$tokens = token_get_all( '<?php ' . $code );
-		$depth  = 0;
-		$prev   = null;
-		$last   = null;
+		$tokens    = token_get_all( '<?php ' . $code );
+		$prefixes  = self::token_ids( array( 'T_ABSTRACT', 'T_FINAL', 'T_READONLY', 'T_ATTRIBUTE' ) );
+		$classes   = self::token_ids( array( 'T_CLASS', 'T_INTERFACE', 'T_TRAIT', 'T_ENUM' ) );
+		$kinds     = array_merge( array( T_FUNCTION ), $classes );
+		$attribute = defined( 'T_ATTRIBUTE' ) ? T_ATTRIBUTE : null;
+		$alt_open  = array( T_IF, T_WHILE, T_FOR, T_FOREACH, T_SWITCH );
+		$alt_close = array( T_ENDIF, T_ENDWHILE, T_ENDFOR, T_ENDFOREACH, T_ENDSWITCH );
+		$opens     = array(); // Editor line of each "{" not closed yet.
+		$bodies    = array(); // What each of those braces opens: 'class' (functions in it are methods), 'function' or ''.
+		$body_next = '';      // A class or function keyword was read: what the next "{" opens.
+		$nested    = 0;       // Open class and function bodies: code there is not the snippet's own level.
+		$alt       = 0;       // Open alternative-syntax blocks at the top level.
+		$if_head   = null;    // Last top-level "if ( ... )": index of its ")" and the names its condition checks.
+		$checks    = array(); // Per open "{": names an early return directly inside it guards.
+		$exits     = array(); // Lowercased "kind name" keys an early return has guarded.
+		$prev_i    = null;    // Index of $prev.
+		$line      = 1;
+		$next_line = 1;
+		$names     = array(); // Top-level declarations: lowercased "kind name" => editor line.
+		$declared  = array();
+		$brackets  = 0;    // Bracket depth inside an attribute.
+		$prev      = null;
+		$last      = null;
+		$pending   = null; // Where the modifiers or attributes before a possible declaration start.
+		$before    = null; // Token read before $pending.
+		$decl      = null; // Where the declaration being read starts.
+		$guards    = array();
 
-		foreach ( $tokens as $token ) {
-			$id = is_array( $token ) ? $token[0] : $token;
+		foreach ( $tokens as $i => $token ) {
+			$id        = is_array( $token ) ? $token[0] : $token;
+			$line      = is_array( $token ) ? $token[2] : $next_line;
+			$next_line = $line + substr_count( is_array( $token ) ? $token[1] : $token, "\n" );
 			if ( in_array( $id, array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
 				continue;
 			}
+			if ( T_VARIABLE === $id && '$hksm_declared' === $token[1] ) {
+				/* translators: %d: line number in the editor. */
+				return self::code_error( 'hksm_reserved_variable', sprintf( __( 'The variable $hksm_declared is reserved by Hooksmith (line %d). Rename it.', 'hooksmith' ), $line ), $line );
+			}
 
-			if ( '{' === $id || T_CURLY_OPEN === $id || T_DOLLAR_OPEN_CURLY_BRACES === $id ) {
-				++$depth;
+			$in_attribute = $brackets > 0;
+			if ( ! $in_attribute && in_array( $id, $classes, true ) && T_DOUBLE_COLON !== $prev ) {
+				$body_next = 'class'; // Named or anonymous ("new class"): either way its functions are methods.
+			} elseif ( ! $in_attribute && T_FUNCTION === $id && 'class' !== $body_next ) {
+				$body_next = 'function';
+			} elseif ( ';' === $id && 'function' === $body_next ) {
+				$body_next = ''; // An abstract or interface method has no body.
+			}
+			if ( $in_attribute ) {
+				$brackets += ( '[' === $id ) - ( ']' === $id );
+			} elseif ( '{' === $id || T_CURLY_OPEN === $id || T_DOLLAR_OPEN_CURLY_BRACES === $id ) {
+				$checks[]  = ! $opens && null !== $if_head && $prev_i === $if_head['end'] ? $if_head['keys'] : array();
+				$opens[]   = $line;
+				$bodies[]  = $body_next;
+				$nested   += '' === $body_next ? 0 : 1;
+				$body_next = '';
 			} elseif ( '}' === $id ) {
-				--$depth;
-			} elseif ( 0 === $depth && is_array( $token ) ) {
+				// An extra "}" would close the snippet's own wrapper, and PHP would blame a line the user never wrote.
+				if ( ! $opens ) {
+					/* translators: %d: line number in the editor. */
+					return self::code_error( 'hksm_syntax_error', sprintf( __( 'Unmatched "}" on line %d.', 'hooksmith' ), $line ), $line );
+				}
+				array_pop( $opens );
+				array_pop( $checks );
+				$nested -= '' === array_pop( $bodies ) ? 0 : 1;
+				if ( ! $opens && null !== $decl ) {
+					$guards[ $decl ] = $i;
+					$decl            = null;
+				}
+			} elseif ( ! $opens && is_array( $token ) ) {
 				$top_level_use = T_USE === $id && in_array( $prev, array( null, ';', '{', '}', T_OPEN_TAG ), true );
 				if ( T_NAMESPACE === $id || T_DECLARE === $id || $top_level_use ) {
 					return new \WP_Error(
@@ -276,13 +437,297 @@ final class Compiler {
 						)
 					);
 				}
+
+				if ( in_array( $id, $alt_open, true ) && self::opens_alt_block( $tokens, $i ) ) {
+					++$alt;
+				} elseif ( in_array( $id, $alt_close, true ) ) {
+					$alt = max( 0, $alt - 1 );
+				}
+				if ( T_IF === $id ) {
+					$if_head = self::if_head( $tokens, $i );
+				} elseif ( T_RETURN === $id && null !== $if_head && $prev_i === $if_head['end'] ) {
+					$exits += array_flip( $if_head['keys'] ); // "if ( function_exists( 'x' ) ) return;".
+				}
+
+				if ( null === $decl && in_array( $id, $prefixes, true ) ) {
+					if ( null === $pending ) {
+						$pending = $i;
+						$before  = $prev;
+					}
+					$brackets = $attribute === $id ? 1 : 0;
+					$prev     = $id;
+					$prev_i   = $i;
+					$last     = $id;
+					continue;
+				}
+				$name = null === $decl && in_array( $id, $kinds, true ) && T_DOUBLE_COLON !== $prev && T_NEW !== $prev ? self::declared_name( $tokens, $i ) : '';
+				if ( '' !== $name ) {
+					$decl = $pending ?? $i;
+					// Functions and class-likes have separate symbol tables; both are case-insensitive.
+					$kind = T_FUNCTION === $id ? 'function' : 'class';
+					$key  = $kind . ' ' . strtolower( $name );
+					// After "if ( ... )" or "else" with no brace, the declaration is that branch's whole body.
+					$top = ! $alt && ! isset( $exits[ $key ] ) && ! in_array( null === $pending ? $prev : $before, array( ')', T_ELSE ), true );
+					if ( $top && isset( $names[ $key ] ) ) {
+						return self::code_error(
+							'hksm_redeclare',
+							/* translators: 1: function or class name, 2: line number in the editor, 3: line of the first declaration. */
+							sprintf( __( '"%1$s" is declared twice in this snippet (line %2$d, first on line %3$d).', 'hooksmith' ), $name, $line, $names[ $key ] ),
+							$line
+						);
+					}
+					if ( $top ) {
+						$names[ $key ] = $line;
+					}
+					$declared[] = array(
+						'kind' => $kind,
+						'name' => $name,
+						'line' => $line,
+						'top'  => $top,
+					);
+				}
+			} elseif ( T_RETURN === $id && 1 === count( $opens ) && in_array( $prev, array( '{', ';', '}' ), true ) ) {
+				// A statement of its own directly in a top-level if block: "if ( function_exists( 'x' ) ) { return; }".
+				$exits += array_flip( (array) end( $checks ) );
+			} elseif ( is_array( $token ) && in_array( $id, $kinds, true ) && T_DOUBLE_COLON !== $prev && T_NEW !== $prev && 'class' !== end( $bodies ) ) {
+				// Inside a block (usually a function_exists() check): declared only when that code runs. Recorded for
+				// the cross-snippet check, which a guard does not help when another snippet declares the name unguarded.
+				$name = self::declared_name( $tokens, $i );
+				if ( '' !== $name ) {
+					$declared[] = array(
+						'kind' => T_FUNCTION === $id ? 'function' : 'class',
+						'name' => $name,
+						'line' => $line,
+						'top'  => false,
+					);
+				}
 			}
 
-			$prev = $id;
-			$last = $id;
+			if ( ! $in_attribute ) {
+				$pending = null;
+			}
+			$prev   = $id;
+			$prev_i = $i;
+			$last   = $id;
 		}
 
-		return T_INLINE_HTML === $last || T_CLOSE_TAG === $last;
+		if ( $opens ) {
+			$open = (int) end( $opens );
+			/* translators: %d: line number in the editor. */
+			return self::code_error( 'hksm_syntax_error', sprintf( __( 'Unclosed "{" on line %d.', 'hooksmith' ), $open ), $open );
+		}
+
+		if ( $guards ) {
+			$ends = array_flip( $guards );
+			$n    = 0;
+			$code = '';
+			foreach ( array_slice( $tokens, 1, null, true ) as $i => $token ) {
+				// The outer braces make the guard one statement: after a brace-less "if ( ... )" an "else" still belongs
+				// to the user's if, and an alternative-syntax "else:" still parses.
+				if ( isset( $guards[ $i ] ) ) {
+					$code .= "{ if ( ! isset( \$hksm_declared[$n] ) ) { \$hksm_declared[$n] = true; ";
+					++$n;
+				}
+				$code .= is_array( $token ) ? $token[1] : $token;
+				if ( isset( $ends[ $i ] ) ) {
+					$code .= ' } }';
+				}
+			}
+		}
+
+		return array(
+			'code'     => $code,
+			'html_end' => T_INLINE_HTML === $last || T_CLOSE_TAG === $last,
+			'guarded'  => (bool) $guards,
+			'declared' => $declared,
+		);
+	}
+
+	/**
+	 * Name declared by a declaration keyword: the next meaningful token when it is a name (skipping "&" for
+	 * by-reference functions), or '' for anonymous functions and classes, which are followed by "(" or "{".
+	 *
+	 * @param array<int,mixed> $tokens Tokens.
+	 * @param int              $i      Index of the keyword.
+	 */
+	private static function declared_name( array $tokens, int $i ): string {
+		$count = count( $tokens );
+		for ( ++$i; $i < $count; ++$i ) {
+			$token = $tokens[ $i ];
+			$text  = is_array( $token ) ? $token[1] : $token;
+			if ( '&' === $text || ( is_array( $token ) && in_array( $token[0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) ) {
+				continue;
+			}
+			return is_array( $token ) && T_STRING === $token[0] ? $token[1] : '';
+		}
+		return '';
+	}
+
+	/**
+	 * Read an if's condition: where it ends, and the names it checks when it is one positive *_exists() call
+	 * with a literal name, or several joined by "||" (then a return in its body means none of them is free).
+	 * Anything else ("!", "&&", a variable, extra parentheses) checks no names.
+	 *
+	 * @param array<int,mixed> $tokens Tokens.
+	 * @param int              $i      Index of the "if" keyword.
+	 * @return array{end:int,keys:string[]} Index of the closing ")", and lowercased "kind name" keys.
+	 */
+	private static function if_head( array $tokens, int $i ): array {
+		$parts = array(); // Meaningful tokens between the outer parentheses.
+		$depth = 0;
+		$count = count( $tokens );
+		for ( ++$i; $i < $count; ++$i ) {
+			$token = $tokens[ $i ];
+			if ( is_array( $token ) && in_array( $token[0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
+				continue;
+			}
+			if ( '(' === $token && 0 === $depth++ ) {
+				continue;
+			}
+			if ( ')' === $token && 0 === --$depth ) {
+				break;
+			}
+			$parts[] = $token;
+		}
+
+		$kinds = array(
+			'function_exists'  => 'function',
+			'class_exists'     => 'class',
+			'interface_exists' => 'class',
+			'trait_exists'     => 'class',
+			'enum_exists'      => 'class',
+		);
+		$names = defined( 'T_NAME_FULLY_QUALIFIED' ) ? array( T_STRING, T_NAME_FULLY_QUALIFIED ) : array( T_STRING );
+		$keys  = array();
+		$n     = count( $parts );
+		$p     = 0; // Cursor in $parts: the start of each check, then its ")".
+		while ( $p < $n ) {
+			if ( is_array( $parts[ $p ] ) && T_NS_SEPARATOR === $parts[ $p ][0] ) {
+				++$p; // "\function_exists" before PHP 8.
+			}
+			$call    = $parts[ $p ] ?? null;
+			$literal = $parts[ $p + 2 ] ?? null;
+			$check   = is_array( $call ) && in_array( $call[0], $names, true ) ? strtolower( ltrim( $call[1], '\\' ) ) : '';
+			if ( ! isset( $kinds[ $check ] ) || '(' !== ( $parts[ $p + 1 ] ?? null ) || ! is_array( $literal ) || T_CONSTANT_ENCAPSED_STRING !== $literal[0] ) {
+				return array(
+					'end'  => $i,
+					'keys' => array(),
+				);
+			}
+			$keys[] = $kinds[ $check ] . ' ' . strtolower( ltrim( substr( $literal[1], 1, -1 ), '\\' ) );
+
+			// To the call's ")": a second argument, such as class_exists()'s $autoload, may come first.
+			$call_depth = 0;
+			while ( ++$p < $n && ! ( ')' === $parts[ $p ] && 0 === --$call_depth ) ) {
+				$call_depth += '(' === $parts[ $p ] ? 1 : 0;
+			}
+			$or = $parts[ $p + 1 ] ?? null;
+			if ( null === $or ) {
+				break;
+			}
+			if ( ! is_array( $or ) || ! in_array( $or[0], array( T_BOOLEAN_OR, T_LOGICAL_OR ), true ) ) {
+				$keys = array();
+				break;
+			}
+			$p += 2; // Past "||", to the next check.
+		}
+
+		return array(
+			'end'  => $i,
+			'keys' => $keys,
+		);
+	}
+
+	/**
+	 * Whether the control structure keyword at $i uses the alternative syntax: "( ... )" followed by ":".
+	 *
+	 * @param array<int,mixed> $tokens Tokens.
+	 * @param int              $i      Index of the keyword.
+	 */
+	private static function opens_alt_block( array $tokens, int $i ): bool {
+		$depth = 0;
+		$count = count( $tokens );
+		for ( ++$i; $i < $count; ++$i ) {
+			if ( '(' === $tokens[ $i ] ) {
+				++$depth;
+			} elseif ( ')' === $tokens[ $i ] && 0 === --$depth ) {
+				return ':' === self::next_token( $tokens, $i );
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * The next meaningful token after $i (its text), or '' at the end.
+	 *
+	 * @param array<int,mixed> $tokens Tokens.
+	 * @param int              $i      Index.
+	 */
+	private static function next_token( array $tokens, int $i ): string {
+		$count = count( $tokens );
+		for ( ++$i; $i < $count; ++$i ) {
+			$token = $tokens[ $i ];
+			if ( is_array( $token ) && in_array( $token[0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
+				continue;
+			}
+			return is_array( $token ) ? $token[1] : $token;
+		}
+		return '';
+	}
+
+	/**
+	 * A PHP compile message and its editor line. Some messages name a line of the compiled file themselves
+	 * ("Unclosed '(' on line 5"); that line is where the problem starts, so it wins over where PHP noticed it.
+	 *
+	 * @param string $message   PHP error message.
+	 * @param int    $file_line Line in the compiled file.
+	 * @return array{0:string,1:int}
+	 */
+	private static function php_message( string $message, int $file_line ): array {
+		$line    = self::editor_line( $file_line );
+		$message = (string) preg_replace_callback(
+			'/\bon line (\d+)/',
+			static function ( array $m ) use ( &$line ): string {
+				$line = self::editor_line( (int) $m[1] );
+				return 'on line ' . $line;
+			},
+			$message
+		);
+		return array( $message, $line );
+	}
+
+	/**
+	 * A 422 error pointing at an editor line.
+	 *
+	 * @param string $code    Error code.
+	 * @param string $message Message.
+	 * @param int    $line    Line in the editor.
+	 */
+	private static function code_error( string $code, string $message, int $line ): \WP_Error {
+		return new \WP_Error(
+			$code,
+			$message,
+			array(
+				'status' => 422,
+				'line'   => $line,
+			)
+		);
+	}
+
+	/**
+	 * Token ids that exist in this PHP version.
+	 *
+	 * @param string[] $names Token constant names.
+	 * @return int[]
+	 */
+	private static function token_ids( array $names ): array {
+		$ids = array();
+		foreach ( $names as $name ) {
+			if ( defined( $name ) ) {
+				$ids[] = (int) constant( $name );
+			}
+		}
+		return $ids;
 	}
 
 	/**
@@ -294,7 +739,11 @@ final class Compiler {
 	 * @return true|\WP_Error
 	 */
 	private static function write_checked( string $tmp, string $type, string $content ) {
-		if ( ! self::ensure_dir() || ! wp_is_writable( self::dir() ) || false === file_put_contents( $tmp, $content, LOCK_EX ) ) {
+		if ( ! self::ensure_dir() || ! wp_is_writable( self::dir() ) ) {
+			return self::write_failed();
+		}
+		self::sweep_temp();
+		if ( false === file_put_contents( $tmp, $content, LOCK_EX ) ) {
 			return self::write_failed();
 		}
 		if ( 'php' !== $type ) {
@@ -305,18 +754,26 @@ final class Compiler {
 			include $tmp;
 		} catch ( \CompileError $e ) {
 			self::discard( $tmp );
-			return new \WP_Error(
-				'hksm_syntax_error',
-				$e->getMessage(),
-				array(
-					'status' => 422,
-					'line'   => self::editor_line( $e->getLine() ),
-				)
-			);
+			list( $message, $line ) = self::php_message( $e->getMessage(), $e->getLine() );
+			return self::code_error( 'hksm_syntax_error', $message, $line );
 		} finally {
 			self::$compiling = null;
 		}
 		return true;
+	}
+
+	/**
+	 * Delete temp files left by requests that ended mid-write (killed by a timeout, say). Only old ones: another
+	 * request may be checking its own temp file right now, and that takes well under TEMP_TTL.
+	 */
+	private static function sweep_temp(): void {
+		$files = glob( self::dir() . '/*.tmp' );
+		foreach ( $files ? $files : array() as $file ) {
+			$mtime = is_file( $file ) ? filemtime( $file ) : false;
+			if ( false !== $mtime && $mtime < time() - self::TEMP_TTL ) {
+				self::discard( $file );
+			}
+		}
 	}
 
 	/**

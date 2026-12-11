@@ -242,6 +242,15 @@ final class Rest {
 			$data['error_at']      = null;
 		}
 
+		// A name clash only breaks the site once the code runs, so check whenever enabled code is new to it.
+		$goes_live = $data['enabled'] && ( ! $existing || ! $existing['enabled'] || $data['code'] !== $existing['code'] || $data['type'] !== $existing['type'] );
+		if ( $goes_live ) {
+			$names = Compiler::check_names( $data['type'], $data['code'], Store::enabled_php( $existing ? (int) $existing['id'] : 0 ) );
+			if ( is_wp_error( $names ) ) {
+				return $names;
+			}
+		}
+
 		if ( ! $existing ) {
 			// Check first: a compile error PHP cannot catch ends the request, and must not leave a row behind.
 			$checked = Compiler::check( $data['type'], $data['code'] );

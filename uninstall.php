@@ -18,7 +18,7 @@ $hksm_uninstall_site = static function () {
 	global $wpdb;
 	$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', Store::table() ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.DirectDatabaseQuery.SchemaChange -- Uninstall drops the plugin's own table.
 
-	foreach ( array( 'hksm_db_version', 'hksm_manifest', 'hksm_safe_mode_key', 'hksm_restored' ) as $option ) {
+	foreach ( array( 'hksm_db_version', 'hksm_compiler_version', 'hksm_recompiling', 'hksm_manifest', 'hksm_safe_mode_key', 'hksm_restored' ) as $option ) {
 		delete_option( $option );
 	}
 

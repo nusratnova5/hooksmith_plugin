@@ -38,7 +38,7 @@ require_once HKSM_DIR . 'includes/class-rest.php';
 require_once HKSM_DIR . 'includes/class-admin.php';
 
 /**
- * Set up the current site: table, Safe Mode key, manifest.
+ * Set up the current site: table, Safe Mode key, compiled files, manifest.
  */
 function setup_site(): void {
 	Store::install();
@@ -46,13 +46,52 @@ function setup_site(): void {
 	if ( ! get_option( 'hksm_safe_mode_key' ) ) {
 		update_option( 'hksm_safe_mode_key', wp_generate_password( 32, false ), false );
 	}
+	if ( get_option( 'hksm_compiler_version' ) !== Compiler::VERSION ) {
+		recompile_all();
+	}
 	Store::rebuild_manifest();
+}
+
+/**
+ * Rebuild every snippet's file in the current compiled format. A snippet the current compiler rejects keeps
+ * its old file, which still runs; saving it shows the error.
+ *
+ * Runs on admin_init, so a compile error PHP cannot catch would otherwise end every admin page, Safe Mode
+ * included. Each snippet's id is recorded before its compile: one still recorded when the next attempt starts
+ * ended the request, and is skipped (it keeps its old file) so the next attempt finishes.
+ */
+function recompile_all(): void {
+	$crashed = array_map( 'intval', (array) get_option( 'hksm_recompiling', array() ) );
+	$old     = array();
+	foreach ( Store::all() as $row ) {
+		if ( '' === $row['file_hash'] || in_array( $row['id'], $crashed, true ) ) {
+			continue;
+		}
+		update_option( 'hksm_recompiling', array_merge( $crashed, array( $row['id'] ) ), false );
+		$snippet  = Store::get( $row['id'] );
+		$compiled = $snippet && $snippet['file_hash'] === $row['file_hash'] ? Compiler::compile( $row['id'], (string) $snippet['type'], (string) $snippet['code'] ) : null;
+		if ( ! is_array( $compiled ) || $compiled['hash'] === $row['file_hash'] ) {
+			continue;
+		}
+		// Only if no save replaced the file meanwhile: that save's newer code must keep running. When the swap
+		// fails the new file stays: a concurrent recompile may have made the same file live.
+		if ( Store::swap_hash( $row['id'], (string) $row['file_hash'], $compiled['hash'] ) ) {
+			$old[ $row['id'] ] = (string) $row['file_hash'];
+		}
+	}
+	Store::rebuild_manifest();
+	// Only once the manifest points at the new files, so a concurrent request never meets a missing file.
+	foreach ( $old as $id => $hash ) {
+		Compiler::remove( $id, $hash );
+	}
+	delete_option( 'hksm_recompiling' );
+	update_option( 'hksm_compiler_version', Compiler::VERSION, true ); // Read on every admin_init, like hksm_db_version.
 }
 
 /**
  * Inside WordPress's fatal error handler: disable the snippet that caused the fatal, or report a failed save.
  * A running snippet wins: a save check can also run while a snippet is being restored.
- * Never reveals the Safe Mode key.
+ * Only users who manage snippets see the Safe Mode link.
  *
  * @param string              $message HTML error message.
  * @param array<string,mixed> $error   Error from error_get_last().
@@ -62,18 +101,22 @@ function on_fatal_message( $message, $error ): string {
 	$id    = Runner::handle_fatal( $error );
 	if ( null !== $id ) {
 		Compiler::fatal_error( $error ); // Remove a temp file left by an interrupted restore.
-		return $message . '<p>' . esc_html(
-			sprintf(
-				/* translators: %d: snippet id. */
-				__( 'Hooksmith switched off snippet #%d because it caused this error. Reload the page.', 'hooksmith' ),
-				$id
-			)
-		) . '</p>';
+		return $message . fatal_notice( $id ) . safe_mode_help();
 	}
 
 	$compile = Compiler::fatal_error( $error );
 	if ( null === $compile ) {
 		return (string) $message;
+	}
+	$recompiling = recompiling_id();
+	if ( null !== $recompiling ) {
+		return $message . '<p>' . esc_html(
+			sprintf(
+				/* translators: %d: snippet id. */
+				__( 'Hooksmith could not update snippet #%d to its new format, so it keeps running its previous version. Reload the page.', 'hooksmith' ),
+				$recompiling
+			)
+		) . '</p>';
 	}
 	if ( wp_is_json_request() ) {
 		// Answer like any other REST error (with the editor line), instead of core's generic JSON.
@@ -81,6 +124,47 @@ function on_fatal_message( $message, $error ): string {
 		exit;
 	}
 	return '<p>' . esc_html( $compile->get_error_message() ) . '</p>';
+}
+
+/**
+ * Snippet whose upgrade recompile is running in this request (recompile_all() on admin_init), or null.
+ */
+function recompiling_id(): ?int {
+	if ( ! doing_action( 'admin_init' ) ) {
+		return null;
+	}
+	$ids = (array) get_option( 'hksm_recompiling', array() );
+	return $ids ? (int) end( $ids ) : null;
+}
+
+/**
+ * Paragraph telling the reader which snippet was switched off after a fatal error. Never reveals the Safe Mode key.
+ *
+ * @param int $id Snippet id.
+ */
+function fatal_notice( int $id ): string {
+	return '<p class="hksm-fatal-notice">' . esc_html(
+		sprintf(
+			/* translators: %d: snippet id. */
+			__( 'Hooksmith switched off snippet #%d because it caused this error. Reload the page.', 'hooksmith' ),
+			$id
+		)
+	) . '</p>';
+}
+
+/**
+ * Safe Mode link for the fatal error page, shown only to users who manage snippets (the link holds the key).
+ * Empty when no user is known yet: a fatal in a Root snippet comes before pluggable.php loads.
+ */
+function safe_mode_help(): string {
+	if ( ! function_exists( 'wp_get_current_user' ) || ! current_user_can( capability() ) ) {
+		return '';
+	}
+	return '<p class="hksm-fatal-notice">' . sprintf(
+		/* translators: %s: link to turn on Safe Mode. */
+		esc_html__( 'If other snippets are broken too, %s: no snippets run there while you fix them.', 'hooksmith' ),
+		'<a href="' . esc_url( Runner::safe_mode_url() ) . '">' . esc_html__( 'open the site in Safe Mode', 'hooksmith' ) . '</a>'
+	) . '</p>';
 }
 
 /**
@@ -113,7 +197,7 @@ function send_error_json( \WP_Error $error ): void {
 function on_fatal_args( $args, $error ): array {
 	unset( $error );
 	$args = (array) $args;
-	if ( Compiler::is_compiling() && null === Runner::current() ) {
+	if ( Compiler::is_compiling() && null === Runner::current() && null === recompiling_id() ) {
 		$args['response'] = 422;
 	}
 	return $args;
@@ -142,10 +226,10 @@ function activate( $network_wide = false ): void {
 }
 
 /**
- * Run setup again when the stored schema version is behind.
+ * Run setup again when the stored schema or compiled file format is behind.
  */
 function maybe_upgrade(): void {
-	if ( get_option( 'hksm_db_version' ) !== Store::DB_VERSION ) {
+	if ( get_option( 'hksm_db_version' ) !== Store::DB_VERSION || get_option( 'hksm_compiler_version' ) !== Compiler::VERSION ) {
 		setup_site();
 	}
 }

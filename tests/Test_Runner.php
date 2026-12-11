@@ -68,6 +68,18 @@ class Test_Runner extends HKSM_TestCase {
 		$this->assertSame( 2, Store::get( $id )['error_line'] );
 	}
 
+	public function test_declarations_survive_a_hook_firing_twice() {
+		$id = $this->make_snippet(
+			array(
+				'code'       => "function hksm_t_twice() { return 'f'; }\nclass Hksm_T_Twice { const V = 'c'; }\necho hksm_t_twice() . Hksm_T_Twice::V;",
+				'placements' => array_merge( $this->on( 'hksm_t2c' ), $this->on( 'hksm_t2d' ) ),
+			)
+		);
+		Runner::run( Store::manifest() );
+		$this->assertSame( 'fcfcfc', $this->capture( fn() => do_action( 'hksm_t2c' ) . do_action( 'hksm_t2c' ) . do_action( 'hksm_t2d' ) ) );
+		$this->assertTrue( Store::get( $id )['enabled'] );
+	}
+
 	public function test_exception_records_but_stays_enabled() {
 		$id = $this->make_snippet( array( 'code' => "\nthrow new Exception('nope');", 'placements' => $this->on( 'hksm_t3' ) ) );
 		Runner::run( Store::manifest() );
@@ -121,6 +133,8 @@ class Test_Runner extends HKSM_TestCase {
 			Runner::run( Store::manifest() );
 			$this->assertSame( '', $this->capture( fn() => do_action( 'hksm_t7' ) ) );
 			$this->assertNotEmpty( Store::get( $id )['error_message'] );
+			// A write failure clears once the folder is writable again, so the snippet stays on.
+			$this->assertTrue( Store::get( $id )['enabled'] );
 		} finally {
 			chmod( \Hooksmith\Compiler::dir(), 0755 );
 		}
@@ -230,6 +244,61 @@ class Test_Runner extends HKSM_TestCase {
 		$this->assertFalse( Store::get( $id )['enabled'] );
 	}
 
+	private function fatal_message_as( int $user_id ): string {
+		wp_set_current_user( $user_id );
+		$id = $this->make_snippet( array( 'code' => 'echo 1;', 'placements' => $this->on( 'hksm_t10b' ) ) );
+		Runner::run( Store::manifest() );
+		$message = '';
+		Runner::call(
+			$id,
+			function () use ( &$message ) {
+				$message = \Hooksmith\on_fatal_message( '<p>critical</p>', array( 'type' => E_ERROR, 'message' => 'm', 'file' => 'x', 'line' => 1 ) );
+			},
+			array()
+		);
+		return $message;
+	}
+
+	public function test_fatal_message_shows_safe_mode_link_to_admins() {
+		$admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		if ( is_multisite() ) {
+			grant_super_admin( $admin );
+		}
+		$this->assertStringContainsString( 'href="' . esc_url( Runner::safe_mode_url() ) . '"', $this->fatal_message_as( $admin ) );
+	}
+
+	public function test_fatal_message_hides_safe_mode_link_from_other_users() {
+		$editor = self::factory()->user->create( array( 'role' => 'editor' ) );
+		$this->assertStringNotContainsString( get_option( 'hksm_safe_mode_key' ), $this->fatal_message_as( $editor ) );
+		$this->assertStringNotContainsString( get_option( 'hksm_safe_mode_key' ), $this->fatal_message_as( 0 ) );
+	}
+
+	public function test_missing_manifest_is_rebuilt() {
+		$id = $this->make_snippet( array( 'code' => 'echo 1;' ) );
+		delete_option( 'hksm_manifest' );
+		$this->assertSame( array( $id ), array_column( Store::manifest(), 'id' ) );
+		$this->assertIsArray( get_option( 'hksm_manifest' ) );
+	}
+
+	public function test_damaged_manifest_is_rebuilt() {
+		$id = $this->make_snippet( array( 'code' => 'echo 1;' ) );
+		update_option( 'hksm_manifest', 'garbage' );
+		$this->assertSame( array( $id ), array_column( Store::manifest(), 'id' ) );
+	}
+
+	public function test_snippet_that_cannot_be_restored_is_switched_off() {
+		$id = $this->make_snippet( array( 'code' => 'echo "x";', 'placements' => $this->on( 'hksm_t7b' ) ) );
+		unlink( $this->snippet_path( $id ) );
+		// Code the compiler now rejects, as after a PHP upgrade or a database edit.
+		Store::update( $id, array( 'code' => 'echo "x"' . "\n" . 'echo "y";' ) );
+		Runner::run( Store::manifest() );
+		$this->assertSame( '', $this->capture( fn() => do_action( 'hksm_t7b' ) ) );
+		$row = Store::get( $id );
+		$this->assertFalse( $row['enabled'] );
+		$this->assertNotEmpty( $row['error_message'] );
+		$this->assertNotContains( $id, array_column( Store::manifest(), 'id' ) );
+	}
+
 	public function test_fatal_args_untouched_outside_compile() {
 		$this->assertSame( 500, \Hooksmith\on_fatal_args( array( 'response' => 500 ), array() )['response'] );
 	}
@@ -324,6 +393,137 @@ class Test_Runner extends HKSM_TestCase {
 
 	public function test_handle_fatal_ignores_unrelated_files_in_other_dirs() {
 		$this->assertNull( Runner::handle_fatal( array( 'type' => E_ERROR, 'message' => 'm', 'file' => '/tmp/5-0123456789ab.php', 'line' => 6 ) ) );
+		$trace = "Uncaught Error: m in /tmp/x.php:2\nStack trace:\n#0 /tmp/5-0123456789ab.php(3): f()\n#1 {main}\n  thrown";
+		$this->assertNull( Runner::handle_fatal( array( 'type' => E_ERROR, 'message' => $trace, 'file' => '/tmp/x.php', 'line' => 2 ) ) );
+	}
+
+	public function test_handle_fatal_reads_frames_only_from_an_uncaught_throwable() {
+		$id    = $this->make_snippet( array( 'code' => 'echo 1;', 'placements' => $this->on( 'hksm_t15' ) ) );
+		$fake  = "Bad input\n#0 " . $this->snippet_path( $id ) . '(3): f()'; // Free text, such as a trigger_error() message.
+		$error = array(
+			'type'    => E_USER_ERROR,
+			'message' => $fake,
+			'file'    => '/tmp/x.php',
+			'line'    => 2,
+		);
+		$this->assertNull( Runner::handle_fatal( $error ) );
+		$this->assertTrue( Store::get( $id )['enabled'] );
+	}
+
+	public function test_fatal_notice_is_only_added_to_html_pages() {
+		$this->assertTrue( Runner::prints_html() );
+
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		$this->assertFalse( Runner::prints_html(), 'Ajax' );
+		remove_filter( 'wp_doing_ajax', '__return_true' );
+
+		add_filter( 'wp_doing_cron', '__return_true' );
+		$this->assertFalse( Runner::prints_html(), 'Cron' );
+		remove_filter( 'wp_doing_cron', '__return_true' );
+
+		$_SERVER['HTTP_ACCEPT'] = 'application/json';
+		try {
+			$this->assertFalse( Runner::prints_html(), 'JSON' );
+		} finally {
+			unset( $_SERVER['HTTP_ACCEPT'] );
+		}
+		$this->assertTrue( Runner::prints_html() );
+	}
+
+	public function test_fatal_notice_follows_the_response_content_type() {
+		$this->assertTrue( Runner::prints_html( array() ), 'No content type set: PHP sends text/html.' );
+		$this->assertTrue( Runner::prints_html( array( 'X-Powered-By: PHP', 'Content-Type: text/html; charset=UTF-8' ) ) );
+		$this->assertTrue( Runner::prints_html( array( 'content-type:TEXT/HTML' ) ) );
+		$this->assertFalse( Runner::prints_html( array( 'X-Powered-By: PHP', 'Content-type: text/xml;charset=UTF-8' ) ), 'PHP spells it "Content-type".' );
+		$this->assertFalse( Runner::prints_html( array( 'Content-Type: application/rss+xml; charset=UTF-8' ) ), 'Feed' );
+		$this->assertFalse( Runner::prints_html( array( 'Content-Type: application/pdf' ) ), 'File download' );
+		$this->assertFalse( Runner::prints_html( array( 'Content-Type: text/plain' ) ) );
+		$this->assertTrue( Runner::prints_html( array( 'X-Content-Type-Options: nosniff' ) ), 'Only the Content-Type header counts.' );
+
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		try {
+			$this->assertFalse( Runner::prints_html( array( 'Content-Type: text/html' ) ), 'Ajax wins over an HTML content type.' );
+		} finally {
+			remove_filter( 'wp_doing_ajax', '__return_true' );
+		}
+	}
+
+	/**
+	 * Throws from outside any snippet file, like a core function given a bad argument.
+	 */
+	public static function boom(): void {
+		throw new \TypeError( 'boom' );
+	}
+
+	public function test_handle_fatal_finds_the_snippet_in_the_stack_trace() {
+		$id = $this->make_snippet(
+			array(
+				'code'       => "\n\nadd_action( 'hksm_t14_late', function () { Test_Runner::boom(); } );",
+				'placements' => $this->on( '@root' ),
+			)
+		);
+		Runner::run( Store::manifest() );
+		$error = null;
+		try {
+			do_action( 'hksm_t14_late' ); // The snippet already returned: nothing marks it as running.
+		} catch ( \TypeError $e ) {
+			$error = array(
+				'type'    => E_ERROR,
+				'message' => 'Uncaught ' . $e, // What PHP reports for an uncaught throwable.
+				'file'    => $e->getFile(),
+				'line'    => $e->getLine(),
+			);
+		}
+		$this->assertNotNull( $error );
+		$this->assertSame( $id, Runner::handle_fatal( $error ) );
+		$row = Store::get( $id );
+		$this->assertFalse( $row['enabled'] );
+		$this->assertSame( 3, $row['error_line'] );
+	}
+
+	public function test_stale_manifest_is_repaired_without_rewriting_the_file() {
+		$id    = $this->make_snippet( array( 'code' => 'echo "old";', 'placements' => $this->on( 'hksm_t12' ) ) );
+		$stale = Store::manifest();
+		$new   = \Hooksmith\Compiler::compile( $id, 'php', 'echo "new";' );
+		Store::update(
+			$id,
+			array(
+				'code'      => 'echo "new";',
+				'file_hash' => $new['hash'],
+			)
+		);
+		Store::rebuild_manifest();
+		\Hooksmith\Compiler::remove( $id, $stale[0]['hash'] );
+		update_option( 'hksm_manifest', $stale, true ); // Written by a request that read the table before the save.
+		$path = $this->snippet_path( $id );
+		touch( $path, time() - 100 );
+		clearstatcache();
+		$mtime = filemtime( $path );
+
+		Runner::run( Store::manifest() );
+
+		$this->assertSame( 'new', $this->capture( fn() => do_action( 'hksm_t12' ) ) );
+		$this->assertSame( $new['hash'], Store::manifest()[0]['hash'] );
+		clearstatcache();
+		$this->assertSame( $mtime, filemtime( $path ) );
+		$this->assertFalse( get_option( 'hksm_restored' ), 'Nothing was changed outside Hooksmith.' );
+	}
+
+	public function test_stale_manifest_entry_for_a_disabled_or_deleted_snippet_is_dropped() {
+		$off   = $this->make_snippet( array( 'code' => 'echo "off";', 'placements' => $this->on( 'hksm_t13' ) ) );
+		$gone  = $this->make_snippet( array( 'code' => 'echo "gone";', 'placements' => $this->on( 'hksm_t13' ) ) );
+		$stale = Store::manifest();
+		unlink( $this->snippet_path( $off ) );
+		unlink( $this->snippet_path( $gone ) );
+		Store::update( $off, array( 'enabled' => false ) );
+		Store::delete( $gone );
+		update_option( 'hksm_manifest', $stale, true );
+
+		Runner::run( Store::manifest() );
+
+		$this->assertSame( '', $this->capture( fn() => do_action( 'hksm_t13' ) ) );
+		$this->assertSame( array(), Store::manifest() );
+		$this->assertFileDoesNotExist( $this->snippet_path( $off ) );
 	}
 
 	public function test_runtime_fatal_during_restore_is_attributed_not_reported_as_save() {
@@ -388,6 +588,7 @@ class Test_Runner extends HKSM_TestCase {
 		$this->assertCount( 50, $manifest );
 		remove_all_actions( 'wp_head' );
 		$q = $wpdb->num_queries;
+		$this->assertSame( $manifest, Store::manifest() ); // A healthy manifest is read from the autoloaded options.
 		Runner::run( $manifest );
 		$this->capture( fn() => do_action( 'wp_head' ) );
 		$this->assertSame( $q, $wpdb->num_queries );

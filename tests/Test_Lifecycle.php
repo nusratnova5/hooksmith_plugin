@@ -38,7 +38,7 @@ class Test_Lifecycle extends HKSM_TestCase {
 	private function drop_everything(): void {
 		global $wpdb;
 		$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', Store::table() ) );
-		foreach ( array( 'hksm_db_version', 'hksm_manifest', 'hksm_safe_mode_key', 'hksm_restored' ) as $option ) {
+		foreach ( array( 'hksm_db_version', 'hksm_compiler_version', 'hksm_recompiling', 'hksm_manifest', 'hksm_safe_mode_key', 'hksm_restored' ) as $option ) {
 			delete_option( $option );
 		}
 		self::empty_dir( HKSM_TESTS_UPLOADS );
@@ -57,6 +57,7 @@ class Test_Lifecycle extends HKSM_TestCase {
 		$this->assertTrue( $this->table_exists() );
 		$this->assertSame( 32, strlen( get_option( 'hksm_safe_mode_key' ) ) );
 		$this->assertSame( Store::DB_VERSION, get_option( 'hksm_db_version' ) );
+		$this->assertSame( Compiler::VERSION, get_option( 'hksm_compiler_version' ) );
 		$this->assertSame( array(), get_option( 'hksm_manifest' ) );
 		$this->assertFileExists( Compiler::dir() . '/.htaccess' );
 		$this->assertFileExists( Compiler::dir() . '/index.php' );
@@ -71,6 +72,134 @@ class Test_Lifecycle extends HKSM_TestCase {
 		\Hooksmith\maybe_upgrade();
 		$this->assertSame( Store::DB_VERSION, get_option( 'hksm_db_version' ) );
 		$this->assertSame( 10, has_action( 'admin_init', 'Hooksmith\maybe_upgrade' ) );
+	}
+
+	/**
+	 * Replace a snippet's file with one an older compiler could have written: valid and matching its stored hash,
+	 * but not what the current compiler builds.
+	 */
+	private function make_legacy( int $id, string $body ): string {
+		$legacy = "<?php\n// Older format.\nif ( ! defined( 'ABSPATH' ) ) { exit; }\nreturn static function ( ...\$args ) {\n{$body}\n};\n";
+		$hash   = hash( 'sha256', $legacy );
+		$old    = $this->snippet_path( $id );
+		file_put_contents( Compiler::path( Compiler::filename( $id, $hash ) ), $legacy );
+		if ( is_file( $old ) ) {
+			unlink( $old );
+		}
+		Store::update( $id, array( 'file_hash' => $hash ) );
+		return $hash;
+	}
+
+	public function test_snippets_are_recompiled_when_the_compiler_changes() {
+		$ok     = $this->make_snippet( array( 'code' => 'echo 1;' ) );
+		$fresh  = Store::get( $ok )['file_hash'];
+		$legacy = $this->make_legacy( $ok, 'echo 1;' );
+		// Code the current compiler rejects keeps running from its old file rather than going dark.
+		$rejected        = $this->make_snippet( array( 'code' => 'echo 2;' ) );
+		$rejected_legacy = $this->make_legacy( $rejected, 'echo 2;' );
+		Store::update( $rejected, array( 'code' => 'echo 2; }' ) );
+		Store::rebuild_manifest();
+		delete_option( 'hksm_compiler_version' );
+
+		\Hooksmith\maybe_upgrade();
+
+		$this->assertSame( $fresh, Store::get( $ok )['file_hash'] );
+		$this->assertFileExists( $this->snippet_path( $ok ) );
+		$this->assertFileDoesNotExist( Compiler::path( Compiler::filename( $ok, $legacy ) ) );
+		$this->assertSame( $rejected_legacy, Store::get( $rejected )['file_hash'] );
+		$this->assertFileExists( $this->snippet_path( $rejected ) );
+		$this->assertEqualSets( array( $fresh, $rejected_legacy ), wp_list_pluck( Store::manifest(), 'hash' ) );
+		$this->assertSame( Compiler::VERSION, get_option( 'hksm_compiler_version' ) );
+	}
+
+	public function test_recompile_skips_a_snippet_whose_compile_ended_the_last_attempt() {
+		$crashed        = $this->make_snippet( array( 'code' => 'echo 1;' ) );
+		$crashed_legacy = $this->make_legacy( $crashed, 'echo 1;' );
+		$next           = $this->make_snippet( array( 'code' => 'echo 2;' ) );
+		$next_fresh     = Store::get( $next )['file_hash'];
+		$this->make_legacy( $next, 'echo 2;' );
+		Store::rebuild_manifest();
+		delete_option( 'hksm_compiler_version' );
+		update_option( 'hksm_recompiling', array( $crashed ), false ); // Its compile ended the previous request.
+
+		\Hooksmith\maybe_upgrade();
+
+		$this->assertSame( $crashed_legacy, Store::get( $crashed )['file_hash'], 'It keeps its old file instead of ending the request again.' );
+		$this->assertFileExists( $this->snippet_path( $crashed ) );
+		$this->assertSame( $next_fresh, Store::get( $next )['file_hash'], 'The snippets after it are still recompiled.' );
+		$this->assertSame( Compiler::VERSION, get_option( 'hksm_compiler_version' ) );
+		$this->assertFalse( get_option( 'hksm_recompiling' ) );
+	}
+
+	public function test_fatal_during_upgrade_recompile_is_reported_as_such() {
+		$compiling = new ReflectionProperty( Compiler::class, 'compiling' );
+		$compiling->setValue( null, array( 'tmp' => Compiler::path( '5-0123456789ab.php.0a0b0c0d0e0f.tmp' ) ) );
+		update_option( 'hksm_recompiling', array( 5 ), false );
+		$GLOBALS['wp_current_filter'][] = 'admin_init';
+		try {
+			$error   = array(
+				'type'    => E_COMPILE_ERROR,
+				'message' => 'Something PHP cannot catch',
+				'file'    => Compiler::path( '5-0123456789ab.php.0a0b0c0d0e0f.tmp' ),
+				'line'    => 6,
+			);
+			$message = \Hooksmith\on_fatal_message( '<p>Critical error.</p>', $error );
+			$args    = \Hooksmith\on_fatal_args( array( 'response' => 500 ), $error );
+		} finally {
+			array_pop( $GLOBALS['wp_current_filter'] );
+			$compiling->setValue( null, null );
+		}
+		$this->assertStringContainsString( 'could not update snippet #5', $message );
+		$this->assertStringNotContainsString( 'could not be saved', $message );
+		$this->assertSame( 500, $args['response'], 'An admin page failing is not a rejected save.' );
+	}
+
+	public function test_recompile_does_not_overwrite_a_concurrent_save() {
+		global $wpdb;
+		$id     = $this->make_snippet( array( 'code' => 'echo "old";' ) );
+		$legacy = $this->make_legacy( $id, 'echo "old";' );
+		Store::rebuild_manifest();
+		delete_option( 'hksm_compiler_version' );
+		$saved = Compiler::compile( $id, 'php', 'echo "new";' );
+		$table = Store::table();
+		// The save lands after the recompile compiled the old code, just before it records the new file.
+		$save = static function ( $query ) use ( $wpdb, $table, $id, $saved, &$save ) {
+			if ( 0 === strpos( $query, "UPDATE `$table` SET `file_hash`" ) ) {
+				remove_filter( 'query', $save );
+				$wpdb->update(
+					$table,
+					array(
+						'code'      => 'echo "new";',
+						'file_hash' => $saved['hash'],
+					),
+					array( 'id' => $id )
+				);
+			}
+			return $query;
+		};
+		add_filter( 'query', $save );
+
+		\Hooksmith\maybe_upgrade();
+		remove_filter( 'query', $save );
+
+		$this->assertSame( $saved['hash'], Store::get( $id )['file_hash'], 'The saved code keeps running.' );
+		$this->assertSame( array( $saved['hash'] ), wp_list_pluck( Store::manifest(), 'hash' ) );
+		$this->assertFileExists( Compiler::path( $saved['file'] ) );
+		$this->assertNotSame( $legacy, Store::get( $id )['file_hash'] );
+	}
+
+	public function test_recompile_leaves_updated_at_alone() {
+		$id = $this->make_snippet( array( 'code' => 'echo 1;' ) );
+		$this->make_legacy( $id, 'echo 1;' );
+		global $wpdb;
+		$wpdb->update( Store::table(), array( 'updated_at' => '2020-01-01 00:00:00' ), array( 'id' => $id ) );
+		delete_option( 'hksm_compiler_version' );
+
+		\Hooksmith\maybe_upgrade();
+
+		$this->assertNotSame( '', Store::get( $id )['file_hash'] );
+		$this->assertFileExists( $this->snippet_path( $id ) );
+		$this->assertSame( '2020-01-01 00:00:00', Store::get( $id )['updated_at'] );
 	}
 
 	public function test_network_activate_sets_up_every_site() {
@@ -97,7 +226,7 @@ class Test_Lifecycle extends HKSM_TestCase {
 		}
 		require dirname( __DIR__ ) . '/uninstall.php';
 		$this->assertFalse( $this->table_exists() );
-		foreach ( array( 'hksm_db_version', 'hksm_manifest', 'hksm_safe_mode_key', 'hksm_restored' ) as $option ) {
+		foreach ( array( 'hksm_db_version', 'hksm_compiler_version', 'hksm_recompiling', 'hksm_manifest', 'hksm_safe_mode_key', 'hksm_restored' ) as $option ) {
 			$this->assertFalse( get_option( $option ), $option );
 		}
 		$this->assertDirectoryDoesNotExist( Compiler::dir() );
