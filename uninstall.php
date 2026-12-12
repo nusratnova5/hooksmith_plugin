@@ -13,10 +13,12 @@ if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 
 require_once __DIR__ . '/includes/class-store.php';
 require_once __DIR__ . '/includes/class-compiler.php';
+require_once __DIR__ . '/includes/class-revisions.php';
 
 $hksm_uninstall_site = static function () {
 	global $wpdb;
 	$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', Store::table() ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.DirectDatabaseQuery.SchemaChange -- Uninstall drops the plugin's own table.
+	$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', Revisions::table() ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.DirectDatabaseQuery.SchemaChange -- And its revisions table.
 
 	foreach ( array( 'hksm_db_version', 'hksm_compiler_version', 'hksm_recompiling', 'hksm_manifest', 'hksm_safe_mode_key', 'hksm_restored', 'hksm_folders', 'hksm_disabled_ids', 'hksm_review' ) as $option ) {
 		delete_option( $option );

@@ -39,6 +39,7 @@ require_once HKSM_DIR . 'includes/class-rest.php';
 require_once HKSM_DIR . 'includes/class-bulk.php';
 require_once HKSM_DIR . 'includes/class-transfer.php';
 require_once HKSM_DIR . 'includes/class-review.php';
+require_once HKSM_DIR . 'includes/class-revisions.php';
 require_once HKSM_DIR . 'includes/class-admin.php';
 
 /**
@@ -46,6 +47,7 @@ require_once HKSM_DIR . 'includes/class-admin.php';
  */
 function setup_site(): void {
 	Store::install();
+	Revisions::install();
 	Store::rebuild_disabled_ids();
 	Compiler::ensure_dir();
 	if ( ! get_option( 'hksm_safe_mode_key' ) ) {
@@ -352,6 +354,7 @@ add_filter( 'pre_update_option_active_plugins', __NAMESPACE__ . '\keep_first' );
 add_action( 'wp_initialize_site', __NAMESPACE__ . '\on_new_site', 20 );
 add_action( 'rest_api_init', array( Rest::class, 'register' ) );
 add_filter( 'wpmu_drop_tables', array( Store::class, 'drop_tables' ) );
+add_filter( 'wpmu_drop_tables', array( Revisions::class, 'drop_tables' ) );
 if ( is_admin() ) {
 	Admin::register();
 }

@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 final class Store {
 
-	const DB_VERSION = '2';
+	const DB_VERSION = '3';
 
 	/**
 	 * Columns of a snippet without its code, for lists and search.
@@ -311,6 +311,7 @@ final class Store {
 		}
 		if ( $deleted ) {
 			Review::forget( $id );
+			Revisions::delete_for( $id );
 		}
 		return $deleted;
 	}

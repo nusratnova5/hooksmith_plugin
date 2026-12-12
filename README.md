@@ -8,6 +8,7 @@ Code snippets for WordPress: PHP, CSS, JS and HTML snippets compiled to integrit
 - `includes/class-compiler.php`: every snippet becomes `uploads/hooksmith/{id}-{hash12}.php`. PHP code is wrapped in a closure and syntax-checked by including a temp file. Other types are exported as inert strings. Writes are atomic. Bump `Compiler::VERSION` whenever the generated file changes: every snippet is then recompiled on the next `admin_init`. `test_compiled_output_is_pinned_to_the_compiler_version` fails when the output changes without a bump; record the new hash under the new version.
 - `includes/class-runner.php`: runs when the plugin file loads. Verifies each file's SHA-256 (restores tampered or missing files from the DB; a snippet whose code no longer compiles is switched off instead of retried on every request), attaches placements, and isolates errors. `\Error` and fatals disable a snippet (including a fatal in another file whose stack trace leads back to a snippet); `\Exception` is only recorded.
 - `includes/class-rest.php`: `hooksmith/v1` routes for the admin app.
+- `includes/class-revisions.php`: the `{prefix}hksm_revisions` table. `Rest::save()` keeps the newest 20 versions (code, type, placements, author, time) of each snippet; the editor's History window reads them. Never read on the front end.
 - `includes/class-admin.php`: menu page, assets, notices.
 - `src/`: React + CodeMirror 6 admin app, built into `build/`.
 

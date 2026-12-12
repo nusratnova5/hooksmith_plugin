@@ -29,7 +29,67 @@ abstract class HKSM_TestCase extends WP_UnitTestCase {
 
 	public function tear_down() {
 		$GLOBALS['shortcode_tags'] = $this->shortcodes;
+		if ( $this->history_breaker ) {
+			remove_filter( 'query', $this->history_breaker );
+			$this->history_breaker = null;
+		}
 		parent::tear_down();
+	}
+
+	/**
+	 * Filter installed by break_history(), removed in tear_down().
+	 *
+	 * @var callable|null
+	 */
+	private $history_breaker = null;
+
+	/**
+	 * Whether a table exists. SHOW TABLES can't be used: the test library makes tables temporary.
+	 */
+	protected function has_table( string $table ): bool {
+		global $wpdb;
+		$suppressed = $wpdb->suppress_errors( true );
+		$exists     = (bool) $wpdb->get_results( $wpdb->prepare( 'DESCRIBE %i', $table ) );
+		$wpdb->suppress_errors( $suppressed );
+		return $exists;
+	}
+
+	/**
+	 * Raw revision rows of a snippet, newest first.
+	 *
+	 * @return array<int,array<string,mixed>>
+	 */
+	protected function revision_rows( int $snippet_id ): array {
+		global $wpdb;
+		return $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM %i WHERE snippet_id = %d ORDER BY id DESC', \Hooksmith\Revisions::table(), $snippet_id ), ARRAY_A );
+	}
+
+	/**
+	 * Make queries on the revisions table fail in the database itself, by pointing them at a table that doesn't
+	 * exist. $what: 'all', 'insert', 'first_insert' (only the next INSERT) or 'delete'.
+	 */
+	protected function break_history( string $what ): void {
+		$table = \Hooksmith\Revisions::table();
+		$done  = false;
+
+		$this->history_breaker = static function ( $query ) use ( $table, $what, &$done ) {
+			if ( ! is_string( $query ) || false === strpos( $query, $table ) ) {
+				return $query;
+			}
+			$verb = strtoupper( strtok( ltrim( $query ), " \n\t" ) );
+			$hit  = 'all' === $what
+				|| ( 'insert' === $what && 'INSERT' === $verb )
+				|| ( 'delete' === $what && 'DELETE' === $verb )
+				|| ( 'first_insert' === $what && 'INSERT' === $verb && ! $done );
+			if ( ! $hit ) {
+				return $query;
+			}
+			if ( 'first_insert' === $what ) {
+				$done = true;
+			}
+			return str_replace( $table, $table . '_broken', $query );
+		};
+		add_filter( 'query', $this->history_breaker );
 	}
 
 	protected static function empty_dir( string $dir ): void {

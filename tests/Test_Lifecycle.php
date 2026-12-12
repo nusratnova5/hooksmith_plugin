@@ -388,6 +388,7 @@ class Test_Lifecycle extends HKSM_TestCase {
 
 	public function test_deleted_site_drops_snippets_table() {
 		$this->assertContains( Store::table(), apply_filters( 'wpmu_drop_tables', array(), get_current_blog_id() ) );
+		$this->assertContains( \Hooksmith\Revisions::table(), apply_filters( 'wpmu_drop_tables', array(), get_current_blog_id() ) ); // H-23
 	}
 
 	public function test_uninstall_removes_everything() {
@@ -399,6 +400,7 @@ class Test_Lifecycle extends HKSM_TestCase {
 		}
 		require dirname( __DIR__ ) . '/uninstall.php';
 		$this->assertFalse( $this->table_exists() );
+		$this->assertFalse( $this->has_table( \Hooksmith\Revisions::table() ) ); // H-23
 		foreach ( array( 'hksm_db_version', 'hksm_compiler_version', 'hksm_recompiling', 'hksm_manifest', 'hksm_safe_mode_key', 'hksm_restored', 'hksm_folders' ) as $option ) {
 			$this->assertFalse( get_option( $option ), $option );
 		}
@@ -527,7 +529,7 @@ class Test_Lifecycle extends HKSM_TestCase {
 
 			\Hooksmith\maybe_upgrade();
 
-			$this->assertSame( '2', get_option( 'hksm_db_version' ) );
+			$this->assertSame( Store::DB_VERSION, get_option( 'hksm_db_version' ) );
 			$row = Store::get( $id );
 			$this->assertSame( 0, $row['folder_id'] );
 			$this->assertSame( array(), $row['tags'] );
