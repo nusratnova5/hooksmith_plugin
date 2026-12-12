@@ -454,6 +454,68 @@ class Test_Runner extends HKSM_TestCase {
 		$this->assertSame( '<2innerouter>', do_shortcode( '[outer][inner a="2"][/outer]' ) );
 	}
 
+	public function test_K01_safe_mode_with_2c_rows() {
+		$GLOBALS['hksm_u_ran'] = array();
+		$this->make_2a_fixture();
+		\Hooksmith\maybe_upgrade();
+		Runner::reset();
+		$handler = $this->top_handler();
+		$writes  = 0;
+		$watch   = static function ( $name ) use ( &$writes ) {
+			$writes += 'active_plugins' === $name ? 1 : 0;
+		};
+		add_action( 'updated_option', $watch );
+		$_GET['hksm_safe_mode'] = get_option( 'hksm_safe_mode_key' );
+		try {
+			Runner::boot();
+			$this->assertStringContainsString( 'Hello', (string) apply_filters( 'the_content', 'Hello' ) ); // The return-false snippet didn't run.
+			$this->assertSame( '[hksm_u_sc]', do_shortcode( '[hksm_u_sc]' ) );
+		} finally {
+			unset( $_GET['hksm_safe_mode'] );
+			remove_action( 'updated_option', $watch );
+		}
+		$this->assertSame( array(), $GLOBALS['hksm_u_ran'] );
+		$this->assertSame( $handler, $this->top_handler() );
+		$this->assertSame( 0, $writes );
+		unset( $GLOBALS['hksm_u_ran'] );
+	}
+
+	public function test_K02_tampered_file_restored_in_format_2() {
+		$id   = $this->make_snippet( array( 'code' => 'echo "fine";', 'placements' => $this->on( 'hksm_k2' ) ) );
+		$path = $this->snippet_path( $id );
+		file_put_contents( $path, str_replace( 'echo "fine";', 'echo "PWNED";', file_get_contents( $path ) ) );
+		Runner::run( Store::manifest() );
+		$this->assertSame( 'fine', $this->capture( fn() => do_action( 'hksm_k2' ) ) );
+		$this->assertStringContainsString( 'Runner::in_shortcode()', (string) file_get_contents( $path ) );
+		$this->assertSame( Store::get( $id )['file_hash'], hash_file( 'sha256', $path ) );
+	}
+
+	public function test_K03_filter_type_error_switched_off() {
+		$id = $this->make_snippet( array( 'code' => 'return strlen( array() );', 'placements' => $this->on( 'hksm_k3' ) ) );
+		Runner::run( Store::manifest() );
+		$this->assertSame( 'v', apply_filters( 'hksm_k3', 'v' ) );
+		$row = Store::get( $id );
+		$this->assertFalse( $row['enabled'] );
+		$this->assertStringContainsString( 'strlen()', $row['error_message'] );
+	}
+
+	public function test_K04_fatal_in_shortcode_attributed() {
+		$id = $this->make_snippet(
+			array(
+				'code'       => "\$GLOBALS['hksm_k4'] = \\Hooksmith\\Runner::handle_fatal( array( 'type' => E_ERROR, 'message' => 'Call to undefined function nope()', 'file' => __FILE__, 'line' => __LINE__ ) );",
+				'placements' => $this->on( '@shortcode', 10, 'hksm_k4' ),
+			)
+		);
+		Runner::run( Store::manifest() );
+		do_shortcode( '[hksm_k4]' );
+		$this->assertSame( $id, $GLOBALS['hksm_k4'] );
+		$row = Store::get( $id );
+		$this->assertFalse( $row['enabled'] );
+		$this->assertSame( 1, $row['error_line'] );
+		$this->assertSame( 'Call to undefined function nope()', $row['error_message'] );
+		unset( $GLOBALS['hksm_k4'] );
+	}
+
 	public function test_V05_restore_without_tokenizer_keeps_snippet_on() {
 		$id = $this->make_snippet( array( 'code' => 'echo "ran";', 'placements' => $this->on( 'hksm_tv5' ) ) );
 		unlink( $this->snippet_path( $id ) );

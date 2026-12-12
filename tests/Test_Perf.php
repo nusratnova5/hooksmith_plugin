@@ -149,16 +149,124 @@ class Test_Perf extends HKSM_TestCase {
 			$this->make_snippet( array( 'type' => 'css', 'code' => ".c$i{color:red}" ) );
 			$this->make_snippet( array( 'code' => 'echo "";', 'placements' => array( array( 'hook' => 'wp_head', 'priority' => 10, 'shortcode' => '' ) ) ) );
 		}
+		// P-01: one snippet warns and one throws an \Exception on every request; both were recorded by an earlier one.
+		$head  = array( array( 'hook' => 'wp_head', 'priority' => 10, 'shortcode' => '' ) );
+		$warns = $this->make_snippet( array( 'code' => '$x = $hksm_p01_undefined;', 'placements' => $head ) );
+		$throw = $this->make_snippet( array( 'code' => "throw new \\Exception( 'p01' );", 'placements' => $head ) );
+		$this->front_end_request( Store::manifest() );
+		$this->assertSame( 'Warning: Undefined variable $hksm_p01_undefined', Store::get( $warns )['error_message'] );
+		$this->assertSame( 'p01', Store::get( $throw )['error_message'] );
+
 		$manifest = Store::manifest();
-		$this->assertCount( 50, $manifest );
-		remove_all_actions( 'wp_head' );
+		$this->assertCount( 52, $manifest );
 		$q = $wpdb->num_queries;
 		$this->assertSame( $manifest, Store::manifest() );
-		Runner::run( $manifest );
-		ob_start();
-		do_action( 'wp_head' );
-		ob_end_clean();
+		$this->front_end_request( $manifest );
 		$this->assertSame( $q, $wpdb->num_queries );
+	}
+
+	/**
+	 * Run the manifest and print wp_head as a front-end request would, with warnings reported (the test
+	 * environment's default level leaves them out) and kept out of PHPUnit's own handler.
+	 */
+	private function front_end_request( array $manifest ): void {
+		Runner::reset();
+		remove_all_actions( 'wp_head' );
+		$level = error_reporting( E_ALL );
+		set_error_handler( static fn() => true );
+		try {
+			Runner::run( $manifest );
+			ob_start();
+			do_action( 'wp_head' );
+			ob_end_clean();
+		} finally {
+			restore_error_handler();
+			error_reporting( $level );
+		}
+	}
+
+	public function test_P02_call_overhead() {
+		$this->make_snippet( array( 'code' => 'return $args[0];', 'placements' => array( array( 'hook' => 'hksm_p02', 'priority' => 10, 'shortcode' => '' ) ) ) );
+		Runner::run( Store::manifest() );
+		$plain = static fn( $value ) => $value;
+		add_filter( 'hksm_p02_plain', $plain );
+
+		$n    = 10000;
+		$time = static function ( callable $loop ) use ( $n ): float {
+			$runs = array();
+			for ( $r = 0; $r < 5; $r++ ) {
+				$start = hrtime( true );
+				$loop( $n );
+				$runs[] = ( hrtime( true ) - $start ) / 1000 / $n; // µs per call.
+			}
+			sort( $runs );
+			return $runs[2];
+		};
+		$this->assertSame( 'v', apply_filters( 'hksm_p02', 'v' ) );
+		$snippet = $time(
+			static function ( int $n ) {
+				for ( $i = 0; $i < $n; $i++ ) {
+					apply_filters( 'hksm_p02', 'v' );
+				}
+			}
+		);
+		$filter  = $time(
+			static function ( int $n ) {
+				for ( $i = 0; $i < $n; $i++ ) {
+					apply_filters( 'hksm_p02_plain', 'v' );
+				}
+			}
+		);
+		$direct  = $time(
+			static function ( int $n ) use ( $plain ) {
+				for ( $i = 0; $i < $n; $i++ ) {
+					$plain( 'v' );
+				}
+			}
+		);
+		fwrite( STDERR, sprintf( "\nP-02 PHP %s: snippet filter %.3f µs/call, plain filter %.3f, direct closure %.3f; overhead vs direct %.3f µs, vs plain filter %.3f µs\n", PHP_VERSION, $snippet, $filter, $direct, $snippet - $direct, $snippet - $filter ) );
+		$this->assertLessThan( 2.0, $snippet - $direct );
+	}
+
+	public function test_P03_manifest_growth() {
+		HKSM_Perf_Data::seed( 80, 15, 5 );
+		for ( $i = 0; $i < 48; $i++ ) {
+			$this->make_snippet( array( 'type' => 'css', 'code' => ".g$i{color:red}" ) );
+		}
+		Store::record_error( $this->make_snippet( array( 'code' => 'echo 1;' ) ), 'Warning: Undefined variable $x', 1, false );
+		Store::record_error( $this->make_snippet( array( 'code' => 'echo 2;' ) ), 'p03', 1, false );
+		$manifest = Store::manifest();
+		$without  = array_map(
+			static function ( array $entry ): array {
+				unset( $entry['err'] );
+				return $entry;
+			},
+			$manifest
+		);
+		$growth   = strlen( serialize( $manifest ) ) - strlen( serialize( $without ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+		fwrite( STDERR, sprintf( "\nP-03: manifest %d bytes for %d enabled snippets; err adds %d bytes (%.1f per snippet)\n", strlen( serialize( $manifest ) ), count( $manifest ), $growth, $growth / count( $manifest ) ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+		$this->assertLessThanOrEqual( 20 * count( $manifest ), $growth );
+	}
+
+	public function test_P04_admin_notices_no_query() {
+		HKSM_Perf_Data::seed( 80, 15, 5 );
+		for ( $i = 0; $i < 20; $i++ ) {
+			$this->make_snippet( array( 'type' => 'css', 'code' => ".n$i{color:red}" ) );
+		}
+		$table = 0;
+		$watch = static function ( $sql ) use ( &$table ) {
+			if ( false !== strpos( (string) $sql, Store::table() ) ) {
+				++$table;
+			}
+			return $sql;
+		};
+		add_filter( 'query', $watch );
+		ob_start();
+		\Hooksmith\Admin::notices();
+		$out = (string) ob_get_clean();
+		remove_filter( 'query', $watch );
+		$this->assertSame( 0, $table );
+		$this->assertSame( '', $out );
 	}
 
 	public function test_folders_not_autoloaded() {
