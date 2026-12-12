@@ -471,6 +471,13 @@ final class Runner {
 	}
 
 	/**
+	 * Whether the snippet running right now was called by a shortcode (read by the compiled opening line).
+	 */
+	public static function in_shortcode(): bool {
+		return ! empty( self::$current['shortcode'] );
+	}
+
+	/**
 	 * Id of the snippet running right now.
 	 */
 	public static function current(): ?int {
@@ -505,10 +512,11 @@ final class Runner {
 		} elseif ( '@shortcode' === $hook ) {
 			add_shortcode(
 				$shortcode,
-				static function ( ...$args ) use ( $id, $snippet ) {
+				static function ( ...$args ) use ( $id, $snippet, $shortcode ) {
 					ob_start();
-					self::call( $id, $snippet, $args );
-					return (string) ob_get_clean();
+					$result = self::call( $id, $snippet, $args, true );
+					$output = (string) ob_get_clean();
+					return $output . self::shortcode_text( $id, $shortcode, $result );
 				}
 			);
 		} else {
@@ -523,6 +531,28 @@ final class Runner {
 				99
 			);
 		}
+	}
+
+	/**
+	 * Text a shortcode snippet's return value adds after its echoed output. Arrays and other objects add nothing
+	 * and are recorded as a warning; null and booleans add nothing.
+	 *
+	 * @param int    $id     Snippet id.
+	 * @param string $tag    Shortcode name.
+	 * @param mixed  $result Return value.
+	 */
+	private static function shortcode_text( int $id, string $tag, $result ): string {
+		if ( is_string( $result ) || is_int( $result ) || is_float( $result ) || $result instanceof \Stringable ) {
+			return (string) $result;
+		}
+		if ( is_array( $result ) ) {
+			/* translators: %s: shortcode name. */
+			self::warn( $id, sprintf( __( 'Shortcode [%s] returned an array; only text is shown.', 'hooksmith' ), $tag ), 0 );
+		} elseif ( is_object( $result ) ) {
+			/* translators: %s: shortcode name. */
+			self::warn( $id, sprintf( __( 'Shortcode [%s] returned an object; only text is shown.', 'hooksmith' ), $tag ), 0 );
+		}
+		return '';
 	}
 
 	/**

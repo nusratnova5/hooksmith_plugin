@@ -337,6 +337,123 @@ class Test_Runner extends HKSM_TestCase {
 		}
 	}
 
+	/**
+	 * Make an enabled PHP snippet on a shortcode.
+	 */
+	private function sc( string $code, string $tag = 't' ): int {
+		$id = $this->make_snippet( array( 'code' => $code, 'placements' => $this->on( '@shortcode', 10, $tag ) ) );
+		Runner::run( Store::manifest() );
+		return $id;
+	}
+
+	public function test_S04_exact_wordpress_values() {
+		// Whatever WordPress passes a plain shortcode callback (7.2: an empty array and '' for "[r]"; older: '' and null).
+		add_shortcode(
+			'r',
+			static function ( ...$a ) {
+				return var_export( $a, true ); // phpcs:ignore
+			}
+		);
+		$this->sc( 'return var_export( array( $atts, $content, $tag ), true );', 'r2' );
+		foreach ( array( '', ' a="1"' ) as $attr ) {
+			foreach ( array( "[r$attr]", "[r$attr]x[/r]" ) as $text ) {
+				$expected = str_replace( "'r'", "'r2'", do_shortcode( $text ) );
+				$this->assertSame( $expected, do_shortcode( str_replace( array( '[r', '[/r]' ), array( '[r2', '[/r2]' ), $text ) ) );
+			}
+		}
+	}
+
+	public function test_S05_atts_content_tag() {
+		$this->sc( "return \$atts['a'] . \$content . \$tag;" );
+		$this->assertSame( '1xt', do_shortcode( '[t a="1"]x[/t]' ) );
+	}
+
+	public function test_S06_shortcode_atts_accepts_empty() {
+		$this->sc( "\$a = shortcode_atts( array( 'a' => 'd' ), \$atts );\nreturn \$a['a'];" );
+		$this->assertSame( 'd', do_shortcode( '[t]' ) );
+	}
+
+	public function test_S07_echo_then_return() {
+		$this->sc( "echo 'E';\nreturn 'R';" );
+		$this->assertSame( 'ER', do_shortcode( '[t]' ) );
+	}
+
+	public function test_S08_echo_only() {
+		$this->sc( "echo 'E';" );
+		$this->assertSame( 'E', do_shortcode( '[t]' ) );
+	}
+
+	public function test_S09_scalars_and_stringable() {
+		$this->sc( 'return 5;', 'i' );
+		$this->sc( 'return 1.5;', 'f' );
+		$this->sc( "return new \\Hksm_Test_Stringable();", 's' );
+		$this->assertSame( '5|1.5|str', do_shortcode( '[i]|[f]|[s]' ) );
+	}
+
+	public function test_S10_bools_and_null_add_nothing() {
+		$this->sc( "echo 'E';\nreturn true;", 'a' );
+		$this->sc( "echo 'E';\nreturn false;", 'b' );
+		$this->sc( "echo 'E';\nreturn null;", 'c' );
+		$this->assertSame( 'E|E|E', do_shortcode( '[a]|[b]|[c]' ) );
+	}
+
+	public function test_S11_array_return_warns() {
+		$id = $this->sc( 'return array( 1 );' );
+		$this->assertSame( '', do_shortcode( '[t]' ) );
+		$row = Store::get( $id );
+		$this->assertSame( 'Shortcode [t] returned an array; only text is shown.', $row['error_message'] );
+		$this->assertTrue( $row['enabled'] );
+	}
+
+	public function test_S11b_object_return_warns() {
+		$id = $this->sc( 'return new \\stdClass();' );
+		$this->assertSame( '', do_shortcode( '[t]' ) );
+		$this->assertSame( 'Shortcode [t] returned an object; only text is shown.', Store::get( $id )['error_message'] );
+	}
+
+	public function test_S12_args_still_work() {
+		$this->sc( "return \$args[0]['a'] . \$args[1];" );
+		$this->assertSame( '1x', do_shortcode( '[t a="1"]x[/t]' ) );
+	}
+
+	public function test_S13_throw_keeps_echo() {
+		$id = $this->sc( "echo 'E';\nthrow new \\Exception( 'x' );" );
+		$this->assertSame( 'E', do_shortcode( '[t]' ) );
+		$this->assertTrue( Store::get( $id )['enabled'] );
+	}
+
+	public function test_S14_atts_undefined_on_hooks() {
+		$id = $this->warn_on( 'echo $atts;' );
+		$this->assertSame( 'Warning: Undefined variable $atts', Store::get( $id )['error_message'] );
+	}
+
+	public function test_S15_flag_not_leaking_into_hooks() {
+		$this->make_snippet( array( 'code' => "return isset( \$atts ) ? 'leak' : 'clean';", 'placements' => $this->on( 'hksm_s15' ) ) );
+		$this->sc( "return apply_filters( 'hksm_s15', 'v' );" );
+		$this->assertSame( 'clean', do_shortcode( '[t]' ) );
+	}
+
+	public function test_S16_flag_reset_after_nested_shortcode() {
+		$this->make_snippet( array( 'code' => "echo do_shortcode( '[t]' );\nreturn \\Hooksmith\\Runner::in_shortcode() ? 'in' : 'out';", 'placements' => $this->on( 'hksm_s16' ) ) );
+		$this->sc( 'return $tag;' );
+		$result = null;
+		$this->assertSame( 't', $this->capture( function () use ( &$result ) { $result = apply_filters( 'hksm_s16', 'x' ); } ) ); // phpcs:ignore
+		$this->assertSame( 'out', $result );
+		$this->assertFalse( Runner::in_shortcode() );
+	}
+
+	public function test_S17_html_shortcode_unchanged() {
+		$this->make_snippet( array( 'type' => 'html', 'code' => '<b>hi</b>', 'placements' => $this->on( '@shortcode', 10, 'h' ) ) );
+		Runner::run( Store::manifest() );
+		$this->assertSame( '<b>hi</b>', do_shortcode( '[h]' ) );
+	}
+
+	public function test_S18_nested_shortcode_snippets() {
+		$this->sc( "echo '<';\necho do_shortcode( \$content );\necho \$tag . '>';", 'outer' );
+		$this->sc( "return \$atts['a'] . \$tag;", 'inner' );
+		$this->assertSame( '<2innerouter>', do_shortcode( '[outer][inner a="2"][/outer]' ) );
+	}
+
 	public function test_V05_restore_without_tokenizer_keeps_snippet_on() {
 		$id = $this->make_snippet( array( 'code' => 'echo "ran";', 'placements' => $this->on( 'hksm_tv5' ) ) );
 		unlink( $this->snippet_path( $id ) );
@@ -928,4 +1045,13 @@ function hksm_test_user_deprecated(): void {
 function hksm_test_logger(): bool {
 	++$GLOBALS['hksm_test_logged'];
 	return true;
+}
+
+/**
+ * A Stringable value a shortcode snippet can return.
+ */
+class Hksm_Test_Stringable {
+	public function __toString(): string {
+		return 'str';
+	}
 }

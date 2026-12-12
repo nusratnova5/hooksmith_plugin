@@ -25,6 +25,27 @@ class Test_Compiler extends HKSM_TestCase {
 		$this->assertIsString( Compiler::build( 'css', 'a{}' ) );
 	}
 
+	public function test_S01_opening_line_and_line_mapping() {
+		$lines = explode( "\n", Compiler::build( 'php', "echo 1;\necho 2;" ) );
+		$this->assertStringContainsString( 'if ( \\Hooksmith\\Runner::in_shortcode() ) { [ $atts, $content, $tag ] = $args + array( \'\', null, \'\' ); }', $lines[3] );
+		$this->assertSame( 'echo 1;', $lines[ Compiler::HEADER_LINES ] );
+		$this->assertSame( 4, Compiler::HEADER_LINES );
+		$error = Compiler::check( 'php', "echo 1;\necho 2;\nsyntax error(" );
+		$this->assertWPError( $error );
+		$this->assertSame( 3, $error->get_error_data()['line'] );
+	}
+
+	public function test_S02_guarded_declaration_same_line() {
+		$lines = explode( "\n", Compiler::build( 'php', "function hksm_s02() {}\necho 1;" ) );
+		$this->assertStringContainsString( '$hksm_declared', $lines[3] );
+		$this->assertStringContainsString( 'in_shortcode()', $lines[3] );
+		$this->assertIsArray( Compiler::compile( 902, 'php', "function hksm_s02() {}\necho 1;" ) );
+	}
+
+	public function test_S03_version_is_2() {
+		$this->assertSame( '2', Compiler::VERSION );
+	}
+
 	public function test_ensure_dir_secures_storage() {
 		$this->assertTrue( Compiler::ensure_dir() );
 		$dir = Compiler::dir();
@@ -102,7 +123,7 @@ class Test_Compiler extends HKSM_TestCase {
 
 	public function test_top_level_declarations_are_guarded_on_the_same_lines() {
 		$code     = "function hksm_g_a( \$c ) {\n\treturn \$c;\n}\nadd_filter( 'x', 'hksm_g_a' );";
-		$expected = "return static function ( ...\$args ) { static \$hksm_declared = array();\n"
+		$expected = "return static function ( ...\$args ) { static \$hksm_declared = array(); if ( \\Hooksmith\\Runner::in_shortcode() ) { [ \$atts, \$content, \$tag ] = \$args + array( '', null, '' ); }\n"
 			. "{ if ( ! isset( \$hksm_declared[0] ) ) { \$hksm_declared[0] = true; function hksm_g_a( \$c ) {\n\treturn \$c;\n} } }\nadd_filter( 'x', 'hksm_g_a' );\n};\n";
 		$this->assertStringEndsWith( $expected, Compiler::build( 'php', $code ) );
 	}
@@ -114,6 +135,7 @@ class Test_Compiler extends HKSM_TestCase {
 	public function test_compiled_output_is_pinned_to_the_compiler_version() {
 		$hashes  = array(
 			'1' => '56a3664289190234f00d15f7a12b49c013ebd89db2317c674c9f3ef1855da911',
+			'2' => 'afaf0693ab169e14c351da21ec6e87bc2c7f1575de933942a4bc74783f14b9b2',
 		);
 		$samples = array(
 			array( 'php', "<?php\n#[\\AllowDynamicProperties]\nfinal class Hksm_V_A {}\nfunction hksm_v_b( \$a ) { return \$a; }\nif ( \$args ) function hksm_v_c() {} else { echo 1; }\necho hksm_v_b( 2 );\n?>\n<p>html</p>" ),
@@ -175,7 +197,7 @@ class Test_Compiler extends HKSM_TestCase {
 		$code = "\$f = function ( \$a ) { return \$a; };\n\$g = static function () {};\n\$h = fn() => 1;\n\$o = new class() {};\n\$n = stdClass::class;\nif ( ! function_exists( 'hksm_g_n' ) ) { function hksm_g_n() {} }\n?><p>class Foo {}</p>";
 		$built = Compiler::build( 'php', $code );
 		$this->assertStringNotContainsString( 'hksm_declared', $built );
-		$this->assertStringContainsString( "return static function ( ...\$args ) {\n" . $code . '<?php', $built );
+		$this->assertStringContainsString( "return static function ( ...\$args ) { if ( \\Hooksmith\\Runner::in_shortcode() ) { [ \$atts, \$content, \$tag ] = \$args + array( '', null, '' ); }\n" . $code . '<?php', $built );
 	}
 
 	public function test_non_php_roundtrip_is_exact() {

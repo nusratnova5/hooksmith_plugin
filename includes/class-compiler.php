@@ -27,7 +27,7 @@ final class Compiler {
 	 * Version of the compiled file format. Bump it whenever build() output changes: every snippet is then
 	 * recompiled on upgrade, so none keeps old behavior or old line mapping.
 	 */
-	const VERSION = '1';
+	const VERSION = '2';
 
 	/**
 	 * Age in seconds after which a leftover temp file is deleted.
@@ -132,8 +132,10 @@ final class Compiler {
 			return $scan;
 		}
 
-		// The once-per-request declaration flags share the opening line, so HEADER_LINES stays the same.
-		$open = 'return static function ( ...$args ) {' . ( $scan['guarded'] ? ' static $hksm_declared = array();' : '' ) . "\n";
+		// The once-per-request declaration flags and the shortcode variables share the opening line, so
+		// HEADER_LINES stays the same. $atts, $content and $tag exist only when a shortcode calls the snippet.
+		$open = 'return static function ( ...$args ) {' . ( $scan['guarded'] ? ' static $hksm_declared = array();' : '' )
+			. " if ( \\Hooksmith\\Runner::in_shortcode() ) { [ \$atts, \$content, \$tag ] = \$args + array( '', null, '' ); }\n";
 		return $guard . $open . $scan['code'] . ( $scan['html_end'] ? '<?php' : '' ) . "\n};\n";
 	}
 
