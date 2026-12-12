@@ -163,10 +163,14 @@ final class Transfer {
 					'line'    => is_array( $data ) && isset( $data['line'] ) ? (int) $data['line'] : 0,
 				);
 			} else {
-				$created[] = array(
+				$entry = array(
 					'index' => $index,
-					'id'    => $result,
+					'id'    => (int) $result['id'],
 				);
+				if ( in_array( 'history_failed', (array) ( $result['notices'] ?? array() ), true ) ) {
+					$entry['history_failed'] = true;
+				}
+				$created[] = $entry;
 			}
 		}
 
@@ -183,7 +187,7 @@ final class Transfer {
 	 * Validate and save one imported snippet, switched off.
 	 *
 	 * @param mixed $item Item from the file.
-	 * @return int|\WP_Error New snippet id.
+	 * @return array<string,mixed>|\WP_Error The saved row, with its save notices.
 	 */
 	private static function import_one( $item ) {
 		$params = Rest::validate_snippet( $item );
@@ -199,7 +203,7 @@ final class Transfer {
 		$params['enabled']   = false;
 
 		$row = Rest::save( null, $params, false );
-		return is_wp_error( $row ) ? $row : (int) $row['id'];
+		return $row;
 	}
 
 	/**

@@ -58,6 +58,84 @@ final class Revisions {
 	}
 
 	/**
+	 * Keep a version after a successful save, when the save changed what the snippet runs: its code, type or
+	 * placements. A snippet saved before revisions existed first keeps its previous version, as "Before history".
+	 * Then only the newest KEEP versions stay.
+	 *
+	 * @param array<string,mixed>|null $previous Row before the save; null for a new snippet.
+	 * @param array<string,mixed>      $row      Row after the save, as Store::get() returns it.
+	 * @return bool False when a version couldn't be stored. A failed prune is not reported.
+	 */
+	public static function record( ?array $previous, array $row ): bool {
+		if ( $previous && ! self::changed( $previous, $row ) ) {
+			return true;
+		}
+		global $wpdb;
+		$snippet_id = (int) $row['id'];
+		$suppressed = $wpdb->suppress_errors( true );
+		try {
+			$stored = true;
+			if ( $previous && null === $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM %i WHERE snippet_id = %d LIMIT 1', self::table(), $snippet_id ) ) ) {
+				$stored = self::insert( $snippet_id, $previous, 0, (string) $previous['updated_at'] );
+			}
+			$stored = self::insert( $snippet_id, $row, get_current_user_id(), current_time( 'mysql', true ) ) && $stored;
+
+			$oldest_kept = $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM %i WHERE snippet_id = %d ORDER BY id DESC LIMIT 1 OFFSET %d', self::table(), $snippet_id, self::KEEP - 1 ) );
+			if ( null !== $oldest_kept ) {
+				$wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE snippet_id = %d AND id < %d', self::table(), $snippet_id, (int) $oldest_kept ) );
+			}
+			return $stored;
+		} finally {
+			$wpdb->suppress_errors( $suppressed );
+		}
+	}
+
+	/**
+	 * Whether a save changed the code, type or placements, compared in their stored form.
+	 *
+	 * @param array<string,mixed> $a Row.
+	 * @param array<string,mixed> $b Row.
+	 */
+	private static function changed( array $a, array $b ): bool {
+		return (string) $a['type'] !== (string) $b['type']
+			|| (string) $a['code'] !== (string) $b['code']
+			|| self::placements_json( $a['placements'] ) !== self::placements_json( $b['placements'] );
+	}
+
+	/**
+	 * Placements in their stored JSON form.
+	 *
+	 * @param mixed $placements Placements.
+	 */
+	private static function placements_json( $placements ): string {
+		return (string) wp_json_encode( Rest::normalize_placements( (array) $placements ) );
+	}
+
+	/**
+	 * Store one version.
+	 *
+	 * @param int                 $snippet_id Snippet id.
+	 * @param array<string,mixed> $version    Row holding type, code and placements.
+	 * @param int                 $user_id    Author, 0 for the version kept from before history started.
+	 * @param string              $created_at UTC datetime.
+	 */
+	private static function insert( int $snippet_id, array $version, int $user_id, string $created_at ): bool {
+		global $wpdb;
+		return (bool) $wpdb->insert(
+			self::table(),
+			array(
+				'snippet_id' => $snippet_id,
+				'type'       => (string) $version['type'],
+				'code'       => (string) $version['code'],
+				'placements' => self::placements_json( $version['placements'] ),
+				'user_id'    => $user_id,
+				'created_at' => $created_at,
+			),
+			array( '%d', '%s', '%s', '%s', '%d', '%s' )
+		);
+	}
+
+	/**
 	 * Delete a snippet's revisions.
 	 *
 	 * @param int $snippet_id Snippet id.

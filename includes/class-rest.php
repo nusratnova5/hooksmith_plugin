@@ -612,6 +612,10 @@ final class Rest {
 		if ( array_intersect_key( $params, array_flip( array( 'code', 'type', 'placements' ) ) ) ) {
 			Review::after_save( $row );
 		}
+		// History is secondary: a version that can't be kept only adds a warning, never fails the save.
+		if ( ! Revisions::record( $existing, $row ) ) {
+			$notices[] = 'history_failed';
+		}
 		$row['notices'] = $notices;
 		return $row;
 	}
@@ -925,7 +929,7 @@ final class Rest {
 	 * @param array<int,mixed> $placements Placements.
 	 * @return array<int,array{hook:string,priority:int,shortcode:string}>
 	 */
-	private static function normalize_placements( array $placements ): array {
+	public static function normalize_placements( array $placements ): array {
 		$out = array();
 		foreach ( $placements as $placement ) {
 			$placement = (array) $placement;
