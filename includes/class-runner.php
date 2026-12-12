@@ -22,6 +22,11 @@ final class Runner {
 	const FATALS = E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR | E_USER_ERROR | E_RECOVERABLE_ERROR;
 
 	/**
+	 * Non-fatal PHP errors recorded against the snippet that raised them.
+	 */
+	const WARNINGS = E_WARNING | E_NOTICE | E_DEPRECATED | E_USER_WARNING | E_USER_NOTICE | E_USER_DEPRECATED;
+
+	/**
 	 * Snippet being called right now.
 	 *
 	 * @var array{id:int,path:string}|null
@@ -48,6 +53,13 @@ final class Runner {
 	 * @var array<int,bool>
 	 */
 	private static $disabled = array();
+
+	/**
+	 * Snippets whose first warning this request was already considered.
+	 *
+	 * @var array<int,bool>
+	 */
+	private static $warned = array();
 
 	/**
 	 * Stored error hash per snippet, from the manifest: a repeated error needs no database read.
@@ -259,14 +271,109 @@ final class Runner {
 			'path'      => self::$paths[ $id ] ?? '',
 			'shortcode' => $shortcode,
 		);
+
+		// Warnings raised while the snippet runs are recorded against it, then passed on unchanged. Once the call
+		// ends the handler only passes errors on, in case the snippet left a handler of its own above it.
+		$path    = self::$current['path'];
+		$active  = true;
+		$before  = null;
+		$handler = static function ( int $errno, string $errstr, string $errfile = '', int $errline = 0 ) use ( $id, $path, &$active, &$before ): bool {
+			try {
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting, WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Read only: respects @ and the site's setting.
+				if ( $active && ( error_reporting() & $errno ) && ! isset( self::$warned[ $id ] ) ) {
+					$line = self::warning_line( $path, $errno, $errfile, $errline );
+					if ( null !== $line ) {
+						self::warn( $id, self::label( $errno ) . ': ' . $errstr, $line );
+					}
+				}
+			} catch ( \Throwable $e ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Recording must never break the page.
+			}
+			return is_callable( $before ) ? (bool) call_user_func( $before, $errno, $errstr, $errfile, $errline ) : false;
+		};
+		$before  = set_error_handler( $handler, self::WARNINGS ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Records, never swallows.
+
 		try {
 			return $snippet( ...$args );
 		} catch ( \Throwable $e ) {
 			self::fail( $id, $e );
 			return null;
 		} finally {
+			$active = false;
+			if ( self::top_error_handler() === $handler ) {
+				restore_error_handler();
+			}
 			self::$current = $previous;
 		}
+	}
+
+	/**
+	 * Record a warning against a snippet: only the first per request, and only when it differs from the stored one.
+	 * The snippet stays on.
+	 *
+	 * @param int    $id      Snippet id.
+	 * @param string $message Message with its label ("Warning: ...").
+	 * @param int    $line    Editor line, or 0.
+	 */
+	public static function warn( int $id, string $message, int $line ): void {
+		if ( isset( self::$warned[ $id ] ) ) {
+			return;
+		}
+		self::$warned[ $id ] = true;
+		if ( self::seen( $id, $message, $line ) ) {
+			return;
+		}
+		Store::record_error( $id, $message, $line, false );
+		self::$errs[ $id ] = Store::error_hash( $message, $line );
+	}
+
+	/**
+	 * Editor line of a warning raised by the snippet, or null when other code raised it. WordPress raises its
+	 * deprecation and "doing it wrong" notices from its own files, so for E_USER_* errors the nearest frames are
+	 * searched for the snippet's file.
+	 *
+	 * @param string $path    Compiled snippet path.
+	 * @param int    $errno   Error type.
+	 * @param string $errfile File the error was raised in.
+	 * @param int    $errline Line it was raised on.
+	 */
+	private static function warning_line( string $path, int $errno, string $errfile, int $errline ): ?int {
+		if ( self::same_file( $path, $errfile ) ) {
+			return Compiler::editor_line( $errline );
+		}
+		if ( $errno & ( E_USER_WARNING | E_USER_NOTICE | E_USER_DEPRECATED ) ) {
+			foreach ( debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS, 8 ) as $frame ) { // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace -- Bounded, only when a warning happens.
+				if ( self::same_file( $path, (string) ( $frame['file'] ?? '' ) ) ) {
+					return Compiler::editor_line( (int) ( $frame['line'] ?? 0 ) );
+				}
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * PHP's own label for a non-fatal error type.
+	 *
+	 * @param int $errno Error type.
+	 */
+	private static function label( int $errno ): string {
+		if ( $errno & ( E_NOTICE | E_USER_NOTICE ) ) {
+			return 'Notice';
+		}
+		if ( $errno & ( E_DEPRECATED | E_USER_DEPRECATED ) ) {
+			return 'Deprecated';
+		}
+		return 'Warning';
+	}
+
+	/**
+	 * The error handler currently on top of PHP's stack.
+	 *
+	 * @return callable|null
+	 */
+	private static function top_error_handler() {
+		$top = set_error_handler( 'is_null' ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Read and put back at once.
+		restore_error_handler();
+		return $top;
 	}
 
 	/**
@@ -379,6 +486,7 @@ final class Runner {
 		self::$reported      = array();
 		self::$disabled      = array();
 		self::$errs          = array();
+		self::$warned        = array();
 		self::$fatal_handled = false;
 	}
 

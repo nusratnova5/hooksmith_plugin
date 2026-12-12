@@ -195,6 +195,148 @@ class Test_Runner extends HKSM_TestCase {
 		$this->assertSame( 0, $this->table_queries( fn() => apply_filters( 'hksm_test_filter', 'original' ) ) );
 	}
 
+	/**
+	 * Run code with a handler below Hooksmith's that swallows errors, so PHPUnit doesn't report the warnings the
+	 * tests trigger on purpose. Returns how many errors reached that handler.
+	 */
+	private function quietly( callable $fn, int $level = E_ALL ): int {
+		$seen = 0;
+		$old  = error_reporting( $level ); // The test environment's default (245) leaves warnings out.
+		set_error_handler(
+			static function () use ( &$seen ) {
+				++$seen;
+				return true;
+			}
+		);
+		try {
+			$fn();
+		} finally {
+			restore_error_handler();
+			error_reporting( $old );
+		}
+		return $seen;
+	}
+
+	private function top_handler() {
+		$top = set_error_handler( static fn() => false );
+		restore_error_handler();
+		return $top;
+	}
+
+	private function warn_on( string $code, string $hook = 'hksm_tw' ): int {
+		$id = $this->make_snippet( array( 'code' => $code, 'placements' => $this->on( $hook ) ) );
+		Runner::run( Store::manifest() );
+		$this->quietly( fn() => do_action( $hook ) );
+		return $id;
+	}
+
+	public function test_N01_warning_recorded_snippet_on() {
+		$id  = $this->warn_on( '$x = $undefined;' );
+		$row = Store::get( $id );
+		$this->assertSame( 'Warning: Undefined variable $undefined', $row['error_message'] );
+		$this->assertSame( 1, $row['error_line'] );
+		$this->assertTrue( $row['enabled'] );
+	}
+
+	public function test_N02_only_first_warning() {
+		$id = $this->warn_on( "\$a = \$u1;\n\$b = \$u2;" );
+		$this->assertSame( 'Warning: Undefined variable $u1', Store::get( $id )['error_message'] );
+	}
+
+	public function test_N03_same_warning_next_request_no_query() {
+		$this->warn_on( '$x = $undefined;' );
+		remove_all_actions( 'hksm_tw' );
+		Runner::reset();
+		Runner::run( Store::manifest() );
+		$this->assertSame( 0, $this->table_queries( fn() => $this->quietly( fn() => do_action( 'hksm_tw' ) ) ) );
+	}
+
+	public function test_N04_changed_warning_recorded() {
+		$id = $this->make_snippet( array( 'code' => '$x = $undefined;', 'placements' => $this->on( 'hksm_tw' ) ) );
+		Store::record_error( $id, 'Warning: old', 1, false );
+		Runner::run( Store::manifest() );
+		$this->quietly( fn() => do_action( 'hksm_tw' ) );
+		$this->assertSame( 'Warning: Undefined variable $undefined', Store::get( $id )['error_message'] );
+		$this->assertSame( Store::error_hash( 'Warning: Undefined variable $undefined', 1 ), Store::manifest()[0]['err'] );
+	}
+
+	public function test_N05_at_operator_ignored() {
+		$id = $this->warn_on( "\$arr = array();\n\$v = @\$arr['missing'];" );
+		$this->assertSame( '', Store::get( $id )['error_message'] );
+	}
+
+	public function test_N06_error_reporting_zero_ignored() {
+		$id  = $this->make_snippet( array( 'code' => '$x = $undefined;', 'placements' => $this->on( 'hksm_tw' ) ) );
+		Runner::run( Store::manifest() );
+		$this->quietly( fn() => do_action( 'hksm_tw' ), 0 );
+		$this->assertSame( '', Store::get( $id )['error_message'] );
+	}
+
+	public function test_N07_user_deprecation_traced_to_snippet() {
+		$id  = $this->warn_on( "\$a = 1;\nhksm_test_user_deprecated();" );
+		$row = Store::get( $id );
+		$this->assertSame( 'Deprecated: Old thing', $row['error_message'] );
+		$this->assertSame( 2, $row['error_line'] );
+	}
+
+	public function test_N08_other_code_not_blamed() {
+		add_filter(
+			'hksm_x',
+			static function () {
+				return $undefined_in_test; // phpcs:ignore
+			}
+		);
+		$id = $this->warn_on( "apply_filters( 'hksm_x', 1 );" );
+		$this->assertSame( '', Store::get( $id )['error_message'] );
+	}
+
+	public function test_N09_previous_handler_still_called() {
+		$this->make_snippet( array( 'code' => '$x = $undefined;', 'placements' => $this->on( 'hksm_tw' ) ) );
+		Runner::run( Store::manifest() );
+		$this->assertSame( 1, $this->quietly( fn() => do_action( 'hksm_tw' ) ) );
+	}
+
+	public function test_N12_fatal_after_warning_replaces() {
+		$id  = $this->warn_on( "\$x = \$u;\nundefined_function_xyz();" );
+		$row = Store::get( $id );
+		$this->assertFalse( $row['enabled'] );
+		$this->assertStringContainsString( 'undefined_function_xyz', $row['error_message'] );
+	}
+
+	public function test_N13_handler_stack_restored() {
+		$before = $this->top_handler();
+		$this->make_snippet( array( 'code' => "throw new \\Exception( 'x' );", 'placements' => $this->on( 'hksm_tw' ) ) );
+		Runner::run( Store::manifest() );
+		do_action( 'hksm_tw' );
+		$this->assertSame( $before, $this->top_handler() );
+	}
+
+	public function test_N14_root_warning_recorded() {
+		$id = $this->make_snippet( array( 'code' => '$x = $u;', 'placements' => $this->on( '@root' ) ) );
+		$this->quietly( fn() => Runner::run( Store::manifest() ) );
+		$this->assertSame( 'Warning: Undefined variable $u', Store::get( $id )['error_message'] );
+	}
+
+	public function test_N15_snippet_handler_survives() {
+		$GLOBALS['hksm_test_logged'] = 0;
+		$id = $this->make_snippet( array( 'code' => "set_error_handler( 'hksm_test_logger' );", 'placements' => $this->on( 'hksm_tw' ) ) );
+		Runner::run( Store::manifest() );
+		do_action( 'hksm_tw' );
+		$old = error_reporting( E_ALL );
+		try {
+			$this->assertSame( 'hksm_test_logger', $this->top_handler() );
+			trigger_error( 'outside', E_USER_WARNING ); // phpcs:ignore
+			$this->assertSame( 1, $GLOBALS['hksm_test_logged'] );
+			$this->assertSame( '', Store::get( $id )['error_message'] );
+		} finally {
+			error_reporting( $old );
+			restore_error_handler(); // The snippet's logger.
+			if ( 'hksm_test_logger' !== $this->top_handler() && $this->top_handler() instanceof Closure ) {
+				restore_error_handler(); // Hooksmith's handler, left below it and now inactive.
+			}
+		}
+	}
+
 	public function test_V05_restore_without_tokenizer_keeps_snippet_on() {
 		$id = $this->make_snippet( array( 'code' => 'echo "ran";', 'placements' => $this->on( 'hksm_tv5' ) ) );
 		unlink( $this->snippet_path( $id ) );
@@ -771,4 +913,19 @@ class Test_Runner extends HKSM_TestCase {
 		$this->capture( fn() => do_action( 'wp_head' ) );
 		$this->assertSame( $q, $wpdb->num_queries );
 	}
+}
+
+/**
+ * Raises a user deprecation from outside any snippet file (stands in for WordPress's _deprecated_function()).
+ */
+function hksm_test_user_deprecated(): void {
+	trigger_error( 'Old thing', E_USER_DEPRECATED ); // phpcs:ignore
+}
+
+/**
+ * An error handler a snippet installs and means to keep.
+ */
+function hksm_test_logger(): bool {
+	++$GLOBALS['hksm_test_logged'];
+	return true;
 }
