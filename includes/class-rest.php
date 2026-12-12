@@ -463,6 +463,18 @@ final class Rest {
 		}
 		$data['tags'] = $tags;
 
+		$notices = array();
+		if ( ! $existing || array_key_exists( 'code', $params ) ) {
+			$unwrapped = self::strip_wrapper( (string) $data['type'], (string) $data['code'] );
+			if ( is_wp_error( $unwrapped ) ) {
+				return $unwrapped;
+			}
+			if ( $unwrapped['stripped'] ) {
+				$data['code'] = $unwrapped['code'];
+				$notices[]    = 'wrapper_removed';
+			}
+		}
+
 		if ( null === $data['placements'] ) {
 			$data['placements'] = array(
 				array(
@@ -474,7 +486,6 @@ final class Rest {
 		}
 		$data['placements'] = self::normalize_placements( (array) $data['placements'] );
 
-		$notices = array();
 		if ( ! $existing || array_key_exists( 'placements', $params ) ) {
 			list( $data['placements'], $merged ) = self::merge_placements( $data['placements'] );
 			if ( $merged ) {
@@ -577,6 +588,63 @@ final class Rest {
 		}
 		$row['notices'] = $notices;
 		return $row;
+	}
+
+	/**
+	 * Remove one pasted <style> (CSS) or <script> (JS) element around the whole code. Hooksmith adds its own tags
+	 * when it prints, so the wrapper would end up nested. Tags with attributes that would be lost are refused;
+	 * several blocks, or tags in the middle, are left alone.
+	 *
+	 * @param string $type Snippet type.
+	 * @param string $code Code as typed.
+	 * @return array{code:string,stripped:bool}|\WP_Error
+	 */
+	public static function strip_wrapper( string $type, string $code ) {
+		$same = array(
+			'code'     => $code,
+			'stripped' => false,
+		);
+		if ( 'css' === $type ) {
+			$tag   = 'style';
+			$types = array( 'text/css' );
+		} elseif ( 'js' === $type ) {
+			$tag   = 'script';
+			$types = array( 'text/javascript', 'application/javascript' );
+		} else {
+			return $same;
+		}
+
+		$trimmed = trim( str_starts_with( $code, "\xEF\xBB\xBF" ) ? substr( $code, 3 ) : $code );
+		if ( ! preg_match( '#^<' . $tag . '\b([^>]*)>(.*)</' . $tag . '\s*>$#is', $trimmed, $match ) || false !== stripos( $match[2], '</' . $tag ) ) {
+			return $same;
+		}
+
+		$attributes = wp_kses_hair( $match[1], wp_allowed_protocols() );
+		$names      = array_map( 'strtolower', array_map( 'strval', array_keys( $attributes ) ) );
+		if ( 'script' === $tag && in_array( 'src', $names, true ) ) {
+			return new \WP_Error( 'hksm_wrapper_attributes', __( 'This is a link to an external script. Use an HTML snippet for it.', 'hooksmith' ), array( 'status' => 400 ) );
+		}
+		$lost = '' !== trim( $match[1] ) && ! $attributes;
+		foreach ( $attributes as $name => $attribute ) {
+			$name = strtolower( (string) $name );
+			if ( 'id' === $name || ( 'type' === $name && in_array( strtolower( trim( (string) $attribute['value'] ) ), $types, true ) ) ) {
+				continue;
+			}
+			$lost = true;
+		}
+		if ( $lost ) {
+			return new \WP_Error(
+				'hksm_wrapper_attributes',
+				/* translators: %s: tag name, style or script. */
+				sprintf( __( 'This <%s> tag has attributes that would be lost. Remove the tags, or use an HTML snippet to keep them.', 'hooksmith' ), $tag ),
+				array( 'status' => 400 )
+			);
+		}
+
+		return array(
+			'code'     => trim( $match[2] ),
+			'stripped' => true,
+		);
 	}
 
 	/**
