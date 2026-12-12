@@ -165,6 +165,36 @@ class Test_Perf extends HKSM_TestCase {
 		$this->assertSame( $q, $wpdb->num_queries );
 	}
 
+	public function test_C50_p01_with_conditions() {
+		global $wpdb;
+		HKSM_Perf_Data::seed( 80, 15, 5 );
+		$page = self::factory()->post->create( array( 'post_type' => 'page' ) );
+		$head = array( array( 'hook' => 'wp_head', 'priority' => 10, 'shortcode' => '' ) );
+		$sets = array(
+			array( 'where' => 'front' ),
+			array( 'who' => 'out' ),
+			array( 'pages' => array( array( 'id' => $page ) ) ),
+			array( 'urls' => array( '/*' ) ),
+			array(
+				'where' => 'admin',
+				'who'   => 'in',
+			),
+		);
+		foreach ( $sets as $i => $set ) {
+			$this->make_snippet( array( 'type' => 'css', 'code' => ".k$i{color:red}", 'conditions' => array_merge( \Hooksmith\Conditions::DEFAULTS, $set ) ) );
+			$this->make_snippet( array( 'code' => 'echo "";', 'placements' => $head, 'conditions' => array_merge( \Hooksmith\Conditions::DEFAULTS, $set ) ) );
+		}
+		wp_set_current_user( 0 );
+		$this->go_to( get_permalink( $page ) );
+		$manifest = Store::manifest();
+		$this->front_end_request( $manifest );
+
+		$q = $wpdb->num_queries;
+		$this->assertSame( $manifest, Store::manifest() );
+		$this->front_end_request( $manifest );
+		$this->assertSame( $q, $wpdb->num_queries );
+	}
+
 	/**
 	 * Run the manifest and print wp_head as a front-end request would, with warnings reported (the test
 	 * environment's default level leaves them out) and kept out of PHPUnit's own handler.

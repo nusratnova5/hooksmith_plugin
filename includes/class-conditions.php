@@ -240,6 +240,85 @@ final class Conditions {
 	}
 
 	/**
+	 * The compact form the manifest keeps: only the conditions that are set, page ids without the missing entries
+	 * (so a pages condition whose pages are all missing is `p: []` and never matches). Null without conditions.
+	 *
+	 * @param array<string,mixed> $conditions Conditions.
+	 * @return array<string,mixed>|null
+	 */
+	public static function for_manifest( array $conditions ): ?array {
+		$c   = array_merge( self::DEFAULTS, array_intersect_key( $conditions, self::DEFAULTS ) );
+		$out = array();
+		if ( 'any' !== $c['where'] ) {
+			$out['w'] = $c['where'];
+		}
+		if ( 'any' !== $c['who'] ) {
+			$out['u'] = $c['who'];
+		}
+		if ( null !== $c['pages'] ) {
+			$out['p'] = self::page_ids( $c );
+		}
+		if ( null !== $c['urls'] ) {
+			$out['r'] = array_values( (array) $c['urls'] );
+		}
+		return $out ? $out : null;
+	}
+
+	/**
+	 * Whether a snippet's conditions match the current request. Cheapest first; anything that can't be checked
+	 * yet doesn't match. Reads memory only.
+	 *
+	 * @param array<string,mixed>|null $c Compact conditions from the manifest.
+	 */
+	public static function matches( ?array $c ): bool {
+		if ( null === $c ) {
+			return true;
+		}
+		if ( isset( $c['w'] ) ) {
+			if ( defined( 'WP_CLI' ) && WP_CLI ) {
+				return false;
+			}
+			// admin-ajax.php counts as both: front-end forms and dashboard features share it.
+			$here = 'admin' === $c['w'] ? is_admin() : ( ! is_admin() || wp_doing_ajax() );
+			if ( ! $here ) {
+				return false;
+			}
+		}
+		if ( isset( $c['u'] ) ) {
+			// Never make WordPress identify the visitor early: other plugins' logins must get their say first.
+			if ( ! did_action( 'set_current_user' ) || is_user_logged_in() !== ( 'in' === $c['u'] ) ) {
+				return false;
+			}
+		}
+		if ( array_key_exists( 'r', $c ) ) {
+			$path = self::request_path();
+			if ( null === $path ) {
+				return false;
+			}
+			$hit = false;
+			foreach ( $c['r'] as $rule ) {
+				if ( self::rule_matches( $rule, $path ) ) {
+					$hit = true;
+					break;
+				}
+			}
+			if ( ! $hit ) {
+				return false;
+			}
+		}
+		if ( array_key_exists( 'p', $c ) ) {
+			if ( ! did_action( 'wp' ) || is_admin() ) {
+				return false;
+			}
+			$viewed = get_queried_object();
+			if ( ! $viewed instanceof \WP_Post || ! in_array( $viewed->ID, $c['p'], true ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
 	 * Forget cached request paths.
 	 */
 	public static function reset(): void {

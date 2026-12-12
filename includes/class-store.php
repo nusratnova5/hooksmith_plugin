@@ -450,7 +450,7 @@ final class Store {
 		global $wpdb;
 		$rows = $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT id, type, placements, file_hash, error_message, error_line FROM %i WHERE enabled = %d AND file_hash <> ''",
+				"SELECT id, type, placements, file_hash, error_message, error_line, conditions FROM %i WHERE enabled = %d AND file_hash <> ''",
 				self::table(),
 				1
 			),
@@ -460,13 +460,19 @@ final class Store {
 		$list = array();
 		foreach ( $rows ? $rows : array() as $row ) {
 			$placements = self::decode_placements( (string) $row['placements'] );
-			$list[]     = array(
+			$entry      = array(
 				'id'         => (int) $row['id'],
 				'type'       => (string) $row['type'],
 				'placements' => $placements,
 				'hash'       => (string) $row['file_hash'],
 				'err'        => self::error_hash( (string) $row['error_message'], (int) $row['error_line'] ),
 			);
+			// Only snippets with conditions carry them, so the manifest of the others is unchanged.
+			$cond = Conditions::for_manifest( Conditions::from_db( (string) $row['conditions'] ) );
+			if ( null !== $cond ) {
+				$entry['cond'] = $cond;
+			}
+			$list[] = $entry;
 		}
 
 		usort(

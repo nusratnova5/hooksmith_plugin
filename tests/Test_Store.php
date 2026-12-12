@@ -113,7 +113,7 @@ class Test_Store extends WP_UnitTestCase {
 		};
 		$during = array();
 		$read   = static function ( $query ) use ( $try, &$during ) {
-			if ( 0 === strpos( ltrim( (string) $query ), 'SELECT id, type, placements, file_hash, error_message, error_line FROM' ) ) {
+			if ( 0 === strpos( ltrim( (string) $query ), 'SELECT id, type, placements, file_hash, error_message, error_line, conditions FROM' ) ) {
 				$during['read'] = $try();
 			}
 			return $query;

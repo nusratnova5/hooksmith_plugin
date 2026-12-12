@@ -188,27 +188,28 @@ final class Runner {
 				continue;
 			}
 
+			$cond = isset( $entry['cond'] ) && is_array( $entry['cond'] ) ? $entry['cond'] : null;
 			foreach ( (array) $entry['placements'] as $placement ) {
 				$hook     = (string) $placement['hook'];
 				$priority = (int) $placement['priority'];
 
 				if ( 'php' === $type && $payload instanceof \Closure ) {
-					self::attach_php( $id, $payload, $hook, $priority, (string) ( $placement['shortcode'] ?? '' ) );
+					self::attach_php( $id, $payload, $hook, $priority, (string) ( $placement['shortcode'] ?? '' ), $cond );
 				} elseif ( 'html' === $type && is_string( $payload ) ) {
-					self::attach_html( $payload, $hook, $priority, (string) ( $placement['shortcode'] ?? '' ) );
+					self::attach_html( $id, $payload, $hook, $priority, (string) ( $placement['shortcode'] ?? '' ), $cond );
 				} elseif ( ( 'css' === $type || 'js' === $type ) && is_string( $payload ) && '@' !== substr( $hook, 0, 1 ) ) {
-					$groups[ $type ][ $hook ][ $priority ][] = $payload;
+					$groups[ $type ][ $hook ][ $priority ][] = array( $id, $payload, $cond );
 				}
 			}
 		}
 
 		foreach ( $groups as $type => $hooks ) {
 			foreach ( $hooks as $hook => $priorities ) {
-				foreach ( $priorities as $priority => $codes ) {
+				foreach ( $priorities as $priority => $items ) {
 					add_action(
 						$hook,
-						static function ( $value = null ) use ( $type, $hook, $priority, $codes ) {
-							self::print_group( $type, $hook, $priority, $codes );
+						static function ( $value = null ) use ( $type, $hook, $priority, $items ) {
+							self::print_group( $type, $hook, $priority, $items );
 							return $value; // Leave the value untouched when the hook is a filter.
 						},
 						$priority,
@@ -491,6 +492,7 @@ final class Runner {
 	 * Forget per-request state (tests).
 	 */
 	public static function reset(): void {
+		Conditions::reset();
 		self::$current       = null;
 		self::$paths         = array();
 		self::$reported      = array();
@@ -508,14 +510,21 @@ final class Runner {
 	 * @param string   $hook      Hook or @root / @shortcode.
 	 * @param int      $priority  Priority.
 	 * @param string   $shortcode Shortcode name.
+	 * @param array<string,mixed>|null $cond Compact conditions, or null for none.
 	 */
-	private static function attach_php( int $id, \Closure $snippet, string $hook, int $priority, string $shortcode ): void {
+	private static function attach_php( int $id, \Closure $snippet, string $hook, int $priority, string $shortcode, ?array $cond ): void {
 		if ( '@root' === $hook ) {
-			self::call( $id, $snippet, array() );
+			if ( self::allowed( $id, $cond ) ) {
+				self::call( $id, $snippet, array() );
+			}
 		} elseif ( '@shortcode' === $hook ) {
 			add_shortcode(
 				$shortcode,
-				static function ( ...$args ) use ( $id, $snippet, $shortcode ) {
+				static function ( ...$args ) use ( $id, $snippet, $shortcode, $cond ) {
+					// Always registered, so visitors never see a raw [tag]; unmet conditions output nothing.
+					if ( ! self::allowed( $id, $cond ) ) {
+						return '';
+					}
 					ob_start();
 					$result = self::call( $id, $snippet, $args, true );
 					$output = (string) ob_get_clean();
@@ -525,7 +534,10 @@ final class Runner {
 		} else {
 			add_action(
 				$hook,
-				static function ( ...$args ) use ( $id, $snippet ) {
+				static function ( ...$args ) use ( $id, $snippet, $cond ) {
+					if ( ! self::allowed( $id, $cond ) ) {
+						return $args[0] ?? null;
+					}
 					$result = self::call( $id, $snippet, $args );
 					// A filter takes the snippet's value; null (no return, or a failure) leaves the value as it was.
 					return null === $result ? ( $args[0] ?? null ) : $result;
@@ -561,23 +573,28 @@ final class Runner {
 	/**
 	 * Attach an HTML snippet to one placement.
 	 *
+	 * @param int    $id        Snippet id.
 	 * @param string $html      Snippet HTML.
 	 * @param string $hook      Hook or @shortcode.
 	 * @param int    $priority  Priority.
 	 * @param string $shortcode Shortcode name.
+	 * @param array<string,mixed>|null $cond Compact conditions, or null for none.
 	 */
-	private static function attach_html( string $html, string $hook, int $priority, string $shortcode ): void {
+	private static function attach_html( int $id, string $html, string $hook, int $priority, string $shortcode, ?array $cond ): void {
 		if ( '@shortcode' === $hook ) {
 			add_shortcode(
 				$shortcode,
-				static function () use ( $html ) {
-					return do_shortcode( $html );
+				static function () use ( $id, $html, $cond ) {
+					return self::allowed( $id, $cond ) ? do_shortcode( $html ) : '';
 				}
 			);
 		} elseif ( '@root' !== $hook ) {
 			add_action(
 				$hook,
-				static function ( $value = null ) use ( $html ) {
+				static function ( $value = null ) use ( $id, $html, $cond ) {
+					if ( ! self::allowed( $id, $cond ) ) {
+						return $value;
+					}
 					echo do_shortcode( $html ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- The snippet's HTML, written by an administrator, is the intended output.
 					return $value; // Leave the value untouched when the hook is a filter.
 				},
@@ -593,9 +610,18 @@ final class Runner {
 	 * @param string             $type     css|js.
 	 * @param string             $hook     Hook name.
 	 * @param int                $priority Priority.
-	 * @param array<int,string>  $codes    Snippet code in run order.
+	 * @param array<int,array{0:int,1:string,2:?array<string,mixed>}> $items Snippet id, code and conditions, in run order.
 	 */
-	private static function print_group( string $type, string $hook, int $priority, array $codes ): void {
+	private static function print_group( string $type, string $hook, int $priority, array $items ): void {
+		$codes = array();
+		foreach ( $items as $item ) {
+			if ( self::allowed( $item[0], $item[2] ) ) {
+				$codes[] = $item[1];
+			}
+		}
+		if ( ! $codes ) {
+			return; // Every snippet's conditions are unmet: no empty tag.
+		}
 		$id   = sanitize_html_class( "hooksmith-{$type}-{$hook}-{$priority}" );
 		$code = implode( "\n", $codes );
 
@@ -606,6 +632,25 @@ final class Runner {
 		}
 
 		wp_print_inline_script_tag( (string) preg_replace( '#</(script)#i', '<\\/$1', $code ), array( 'id' => $id ) );
+	}
+
+	/**
+	 * Whether a snippet's conditions let it run now. A check that fails for any reason doesn't match, and the
+	 * snippet gets one warning: conditions never make the site fail.
+	 *
+	 * @param int                      $id   Snippet id.
+	 * @param array<string,mixed>|null $cond Compact conditions, or null for none.
+	 */
+	private static function allowed( int $id, ?array $cond ): bool {
+		if ( null === $cond ) {
+			return true;
+		}
+		try {
+			return Conditions::matches( $cond );
+		} catch ( \Throwable $e ) {
+			self::warn( $id, __( "Its conditions couldn't be checked; it didn't run.", 'hooksmith' ), 0 );
+			return false;
+		}
 	}
 
 	/**
