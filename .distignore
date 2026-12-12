@@ -1,0 +1,19 @@
+# Files and folders left out of the internal ZIP build.
+# Shipped: hooksmith.php, uninstall.php, includes/, build/, languages/, README.md.
+/.git
+/.gitignore
+/.distignore
+/.phpunit.cache
+/.superpowers
+/node_modules
+/vendor
+/src
+/tests
+/composer.json
+/composer.lock
+/package.json
+/package-lock.json
+/phpcs.xml.dist
+/phpstan.neon.dist
+/phpunit.xml.dist
+/phpunit-multisite.xml.dist
