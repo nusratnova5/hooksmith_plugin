@@ -297,6 +297,28 @@ class Test_Revisions extends HKSM_TestCase {
 		$this->assertStringContainsString( 'b{}', (string) file_get_contents( $this->snippet_path( $id ) ) );
 	}
 
+	public function test_H15e_history_exception_still_saves_with_warning() {
+		$table = Revisions::table();
+		$throw = static function ( $query ) use ( $table ) {
+			if ( is_string( $query ) && false !== strpos( $query, $table ) ) {
+				throw new \RuntimeException( 'Table missing' ); // As a db.php drop-in or mysqli_report() in throw mode would.
+			}
+			return $query;
+		};
+		add_filter( 'query', $throw );
+		try {
+			$created = $this->create();
+			$this->assertSame( 201, $created->get_status() );
+			$this->assertContains( 'history_failed', $this->notices( $created ) );
+			$edited = $this->put( (int) $created->get_data()['id'], array( 'code' => 'b{}' ) );
+			$this->assertSame( 200, $edited->get_status() );
+			$this->assertContains( 'history_failed', $this->notices( $edited ) );
+			$this->assertSame( 'b{}', Store::get( (int) $created->get_data()['id'] )['code'] );
+		} finally {
+			remove_filter( 'query', $throw );
+		}
+	}
+
 	public function test_H15b_off_and_title_saves_never_warn() {
 		$id = $this->created_id();
 		$this->break_history( 'all' );

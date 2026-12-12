@@ -27,7 +27,7 @@ import {
 	restoreDraft,
 	reviewNotes,
 	sameContent,
-	splitNotices,
+	saveNoticeText,
 } from './utils';
 import { folderOrNone, folderToSend, normalizeTags } from './list';
 
@@ -67,21 +67,32 @@ export default function SnippetEditor( {
 	onDuplicated,
 	onDeleted,
 	onDirtyChange,
-	initialNotices = [],
+	initialNotices = null,
+	onNoticesShown = () => {},
 } ) {
 	const [ saved, setSaved ] = useState( null );
 	const [ draft, setDraft ] = useState( id ? null : EMPTY );
 	const [ busy, setBusy ] = useState( false );
 	const [ error, setError ] = useState( null );
-	const [ notice, setNotice ] = useState( () =>
-		splitNotices( initialNotices )
-			.info.map( ( code ) => noticeText( code ) )
-			.filter( Boolean )
-			.join( ' ' )
+	// Notices from the save that opened this editor (a create or a duplicate), shown once.
+	const [ carried ] = useState( () =>
+		initialNotices
+			? saveNoticeText(
+					initialNotices.codes,
+					initialNotices.type,
+					initialNotices.created
+				)
+			: { notice: '', warnings: [] }
 	);
-	const [ warnings, setWarnings ] = useState(
-		() => splitNotices( initialNotices ).warning
-	);
+	const [ notice, setNotice ] = useState( carried.notice );
+	const [ warnings, setWarnings ] = useState( carried.warnings );
+	useEffect( () => {
+		if ( initialNotices ) {
+			onNoticesShown();
+		}
+		// Only on mount: the notices were read into state above.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [] );
 	const [ historyOpen, setHistoryOpen ] = useState( false );
 
 	useEffect( () => {
@@ -146,19 +157,12 @@ export default function SnippetEditor( {
 			},
 		} )
 			.then( ( row ) => {
-				const { info, warning } = splitNotices( row.notices );
+				const text = saveNoticeText( row.notices, row.type );
 				setSaved( row );
 				setDraft( toDraft( row ) );
 				setError( null );
-				setNotice(
-					[
-						__( 'Snippet saved.', 'hooksmith' ),
-						...info.map( ( code ) => noticeText( code, row.type ) ),
-					]
-						.filter( Boolean )
-						.join( ' ' )
-				);
-				setWarnings( warning );
+				setNotice( text.notice );
+				setWarnings( text.warnings );
 				onSaved( row );
 			} )
 			.catch( ( err ) => setError( errorFromResponse( err ) ) )

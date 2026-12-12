@@ -414,6 +414,27 @@ export function splitNotices( codes ) {
 }
 
 /**
+ * What a save response says: "Snippet saved." plus its info notices, and the separate warnings.
+ *
+ * @param {string[]|undefined} codes  Notice codes from a save response.
+ * @param {string}             type   Snippet type.
+ * @param {boolean}            prefix Whether to start with "Snippet saved.".
+ * @return {{notice: string, warnings: string[]}} Notice text and warning codes.
+ */
+export function saveNoticeText( codes, type, prefix = true ) {
+	const { info, warning } = splitNotices( codes );
+	return {
+		notice: [
+			prefix ? __( 'Snippet saved.', 'hooksmith' ) : '',
+			...info.map( ( code ) => noticeText( code, type ) ),
+		]
+			.filter( Boolean )
+			.join( ' ' ),
+		warnings: warning,
+	};
+}
+
+/**
  * Whether two snippets or versions hold the same code, type and placements.
  *
  * @param {Object} a Snippet, draft or revision.

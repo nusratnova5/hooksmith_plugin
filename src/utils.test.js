@@ -17,6 +17,7 @@ import {
 	sameContent,
 	splitNotices,
 	placementSummary,
+	saveNoticeText,
 } from './utils';
 import fixture from '../tests/fixtures/non-output-hooks.json';
 
@@ -336,5 +337,20 @@ describe( 'revisions (2b)', () => {
 				'php'
 			)
 		).toBe( '[my_tag]' );
+	} );
+} );
+
+describe( 'saveNoticeText', () => {
+	it( 'uses the snippet type and the saved prefix', () => {
+		expect(
+			saveNoticeText( [ 'wrapper_removed', 'history_failed' ], 'js' )
+		).toEqual( {
+			notice: 'Snippet saved. Removed the outer <script> tags. Hooksmith adds them when it prints the JS.',
+			warnings: [ 'history_failed' ],
+		} );
+		expect( saveNoticeText( undefined, 'css' ) ).toEqual( {
+			notice: 'Snippet saved.',
+			warnings: [],
+		} );
 	} );
 } );

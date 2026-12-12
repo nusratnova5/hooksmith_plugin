@@ -53,7 +53,7 @@ export default function App() {
 	const [ snippets, setSnippets ] = useState( [] );
 	const [ folders, setFolders ] = useState( [] );
 	// Save notices for the snippet about to open, e.g. a copy whose history couldn't be saved.
-	const [ openNotices, setOpenNotices ] = useState( [] );
+	const [ openNotices, setOpenNotices ] = useState( null );
 	const [ selected, setSelected ] = useState( null );
 	const [ reload, setReload ] = useState( 0 );
 	const [ error, setError ] = useState( '' );
@@ -177,7 +177,7 @@ export default function App() {
 			return;
 		}
 		dirty.current = false;
-		setOpenNotices( [] );
+		setOpenNotices( null );
 		setSelected( id );
 	};
 
@@ -548,12 +548,19 @@ export default function App() {
 							}
 							onDirtyChange={ onDirtyChange }
 							initialNotices={ openNotices }
+							onNoticesShown={ () => setOpenNotices( null ) }
 							onSaved={ ( row ) => {
 								load();
 								dirty.current = false;
 								// A new snippet reopens under its id: carry its save notices across.
 								setOpenNotices(
-									selected === NEW ? row.notices || [] : []
+									selected === NEW
+										? {
+												codes: row.notices,
+												type: row.type,
+												created: true,
+											}
+										: null
 								);
 								if ( selected === NEW ) {
 									setSelected( row.id );
@@ -563,7 +570,11 @@ export default function App() {
 							onDuplicated={ ( row ) => {
 								load();
 								dirty.current = false;
-								setOpenNotices( row.notices || [] );
+								setOpenNotices( {
+									codes: row.notices,
+									type: row.type,
+									created: false,
+								} );
 								setSelected( row.id );
 							} }
 							onDeleted={ () => {

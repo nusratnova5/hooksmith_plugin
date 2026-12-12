@@ -85,6 +85,9 @@ final class Revisions {
 				$wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE snippet_id = %d AND id < %d', self::table(), $snippet_id, (int) $oldest_kept ) );
 			}
 			return $stored;
+		} catch ( \Throwable $e ) {
+			// A db.php drop-in or mysqli_report() may throw instead of returning false: still only a warning.
+			return false;
 		} finally {
 			$wpdb->suppress_errors( $suppressed );
 		}
