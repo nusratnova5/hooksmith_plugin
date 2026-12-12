@@ -6,7 +6,15 @@ import {
 	errorFromResponse,
 	presetsFor,
 	presetIndex,
+	NON_OUTPUT_HOOKS,
+	NON_OUTPUT_PREFIXES,
+	isNonOutputHook,
+	outputHookError,
+	placementHelp,
+	reviewNotes,
+	noticeText,
 } from './utils';
+import fixture from '../tests/fixtures/non-output-hooks.json';
 
 describe( 'defaultPlacements', () => {
 	it( 'uses plugins_loaded for PHP', () => {
@@ -124,5 +132,99 @@ describe( 'isDirty with Phase 2a fields', () => {
 		);
 		expect( isDirty( saved, { ...saved, folder_id: 3 } ) ).toBe( true );
 		expect( isDirty( saved, { ...saved } ) ).toBe( false );
+	} );
+} );
+
+describe( 'Phase 2c helpers', () => {
+	it( 'J-01 mirrors the server list', () => {
+		expect( NON_OUTPUT_HOOKS ).toEqual( fixture.hooks );
+		expect( NON_OUTPUT_PREFIXES ).toEqual( fixture.prefixes );
+		expect( isNonOutputHook( 'wp_ajax_x' ) ).toBe( true );
+		expect( isNonOutputHook( 'rest_pre_serve_request' ) ).toBe( true );
+		expect( isNonOutputHook( 'init' ) ).toBe( true );
+		expect( isNonOutputHook( 'wp_head' ) ).toBe( false );
+		expect( outputHookError( 'css', 'init' ) ).toBe(
+			'CSS can\'t run on "init": it would print before the page starts and break redirects, REST and login. Choose a page hook such as Frontend head.'
+		);
+		expect( outputHookError( 'php', 'init' ) ).toBeNull();
+		expect( outputHookError( 'js', 'wp_footer' ) ).toBeNull();
+	} );
+
+	it( 'J-02 custom hook notice for css/js/html only', () => {
+		const custom =
+			'Custom hook: this prints wherever the hook runs. Use a hook that runs while the page is printing.';
+		expect( placementHelp( 'css', 'my_hook' ) ).toBe( custom );
+		expect( placementHelp( 'js', '' ) ).toBe( custom );
+		expect( placementHelp( 'html', 'my_hook' ) ).toBe( custom );
+		expect( placementHelp( 'css', 'wp_head' ) ).toBeNull();
+		expect( placementHelp( 'css', 'init' ) ).toBeNull();
+		expect( placementHelp( 'html', '@shortcode' ) ).toBeNull();
+		expect( placementHelp( 'php', 'my_hook' ) ).toBe(
+			'Return a value to change it (filters). Return nothing to leave it. To return null, use add_filter() in a Plugins loaded snippet.'
+		);
+		expect( placementHelp( 'php', '@shortcode' ) ).toBe(
+			'$atts, $content and $tag are available. Echo or return the output.'
+		);
+	} );
+
+	it( 'J-03 review notes', () => {
+		const css = {
+			type: 'css',
+			placements: [
+				{ hook: 'wp_head', priority: 10, shortcode: '' },
+				{ hook: 'init', priority: 10, shortcode: '' },
+			],
+		};
+		expect(
+			reviewNotes( [ 'output_hook', 'wrapper', 'duplicate' ], css )
+		).toEqual( [
+			'CSS on "init" can print before the page starts. Move it to a page hook. Saving is refused until you do.',
+			'The code is wrapped in <style> tags. Saving removes them.',
+			'Two placements are the same. Saving merges them.',
+		] );
+		expect(
+			reviewNotes( [ 'wrapper' ], { type: 'js', placements: [] } )
+		).toEqual( [
+			'The code is wrapped in <script> tags. Saving removes them.',
+		] );
+		const php = {
+			type: 'php',
+			placements: [
+				{ hook: '@shortcode', priority: 10, shortcode: 'gallery' },
+			],
+		};
+		expect(
+			reviewNotes(
+				[ 'returns_value', 'root_earlier', 'shortcode_clash' ],
+				php
+			)
+		).toEqual( [
+			'This snippet returns a value. Since this update, filters and shortcodes use it. Check it, then save to clear this note.',
+			"Root now runs before other plugins load. Check it doesn't call another plugin's functions, then save to clear this note.",
+			'[gallery] is also registered by WordPress, the theme or another plugin; one of them replaces the other. Rename it.',
+		] );
+		expect( reviewNotes( [ 'nope' ], php ) ).toEqual( [] );
+		expect( reviewNotes( undefined, php ) ).toEqual( [] );
+	} );
+
+	it( 'J-04 Root preset label and help', () => {
+		expect( PRESETS[ 0 ].hook ).toBe( '@root' );
+		expect( PRESETS[ 0 ].label ).toBe( 'Root (runs before other plugins)' );
+		expect( placementHelp( 'php', '@root' ) ).toBe(
+			"Runs as Hooksmith loads, before other plugins on this site. Other plugins' functions aren't available yet: use Plugins loaded for that. Network-active plugins and mu-plugins always load earlier."
+		);
+	} );
+
+	it( 'save notices', () => {
+		expect( noticeText( 'wrapper_removed', 'css' ) ).toBe(
+			'Removed the outer <style> tags. Hooksmith adds them when it prints the CSS.'
+		);
+		expect( noticeText( 'wrapper_removed', 'js' ) ).toBe(
+			'Removed the outer <script> tags. Hooksmith adds them when it prints the JS.'
+		);
+		expect( noticeText( 'placements_merged', 'php' ) ).toBe(
+			'Removed a duplicate placement.'
+		);
+		expect( noticeText( 'nope', 'php' ) ).toBeNull();
 	} );
 } );

@@ -1,7 +1,7 @@
 /**
  * Pure helpers for the Hooksmith admin app.
  */
-import { __ } from '@wordpress/i18n';
+import { __, sprintf } from '@wordpress/i18n';
 
 export const TYPES = [ 'php', 'css', 'js', 'html' ];
 
@@ -13,7 +13,7 @@ const WEB = [ 'css', 'js', 'html' ];
  */
 export const PRESETS = [
 	{
-		label: __( 'Root (runs immediately)', 'hooksmith' ),
+		label: __( 'Root (runs before other plugins)', 'hooksmith' ),
 		hook: '@root',
 		priority: 10,
 		types: [ 'php' ],
@@ -182,4 +182,198 @@ export function errorFromResponse( err ) {
 			__( 'Something went wrong.', 'hooksmith' ),
 		line: ( err && err.data && Number( err.data.line ) ) || 0,
 	};
+}
+
+/**
+ * Hooks that run before the page starts printing (mirror of Rest::NON_OUTPUT_HOOKS; the server decides).
+ */
+export const NON_OUTPUT_HOOKS = [
+	'muplugins_loaded',
+	'plugins_loaded',
+	'setup_theme',
+	'after_setup_theme',
+	'set_current_user',
+	'init',
+	'widgets_init',
+	'wp_loaded',
+	'parse_request',
+	'send_headers',
+	'wp',
+	'template_redirect',
+	'pre_get_posts',
+	'admin_init',
+	'admin_menu',
+	'current_screen',
+	'login_init',
+	'rest_api_init',
+	'shutdown',
+];
+
+export const NON_OUTPUT_PREFIXES = [ 'wp_ajax_', 'admin_post_', 'rest_' ];
+
+/**
+ * Whether CSS, JS or HTML on this hook would print before the page starts.
+ *
+ * @param {string} hook Hook name.
+ * @return {boolean} Refused for output.
+ */
+export function isNonOutputHook( hook ) {
+	return (
+		NON_OUTPUT_HOOKS.includes( hook ) ||
+		NON_OUTPUT_PREFIXES.some( ( prefix ) => hook.startsWith( prefix ) )
+	);
+}
+
+/**
+ * The save refusal for CSS, JS or HTML on a hook that runs before the page, or null.
+ *
+ * @param {string} type Snippet type.
+ * @param {string} hook Hook name.
+ * @return {string|null} Error text.
+ */
+export function outputHookError( type, hook ) {
+	if ( type === 'php' || ! ( hook === '@root' || isNonOutputHook( hook ) ) ) {
+		return null;
+	}
+	return sprintf(
+		/* translators: 1: snippet type (CSS, JS or HTML), 2: hook name. */
+		__(
+			'%1$s can\'t run on "%2$s": it would print before the page starts and break redirects, REST and login. Choose a page hook such as Frontend head.',
+			'hooksmith'
+		),
+		type.toUpperCase(),
+		hook
+	);
+}
+
+/**
+ * Help text under a placement, or null.
+ *
+ * @param {string} type Snippet type.
+ * @param {string} hook Hook name ('' while a custom hook is being typed).
+ * @return {string|null} Help.
+ */
+export function placementHelp( type, hook ) {
+	if ( type === 'php' ) {
+		if ( hook === '@root' ) {
+			return __(
+				"Runs as Hooksmith loads, before other plugins on this site. Other plugins' functions aren't available yet: use Plugins loaded for that. Network-active plugins and mu-plugins always load earlier.",
+				'hooksmith'
+			);
+		}
+		if ( hook === '@shortcode' ) {
+			return __(
+				'$atts, $content and $tag are available. Echo or return the output.',
+				'hooksmith'
+			);
+		}
+		return __(
+			'Return a value to change it (filters). Return nothing to leave it. To return null, use add_filter() in a Plugins loaded snippet.',
+			'hooksmith'
+		);
+	}
+	if (
+		hook === '@shortcode' ||
+		outputHookError( type, hook ) ||
+		presetsFor( type ).some( ( p ) => p.hook === hook )
+	) {
+		return null;
+	}
+	return __(
+		'Custom hook: this prints wherever the hook runs. Use a hook that runs while the page is printing.',
+		'hooksmith'
+	);
+}
+
+/**
+ * Text for a snippet's review notes (server reason codes); unknown codes are skipped.
+ *
+ * @param {string[]|undefined} review  Reason codes.
+ * @param {Object}             snippet Snippet with type and placements.
+ * @return {string[]} Notes.
+ */
+export function reviewNotes( review, snippet ) {
+	const placements = snippet.placements || [];
+	const tag = snippet.type === 'js' ? 'script' : 'style';
+	const notes = {
+		output_hook: () => {
+			const refused = placements.find( ( p ) =>
+				outputHookError( snippet.type, p.hook )
+			);
+			return sprintf(
+				/* translators: 1: snippet type (CSS, JS or HTML), 2: hook name. */
+				__(
+					'%1$s on "%2$s" can print before the page starts. Move it to a page hook. Saving is refused until you do.',
+					'hooksmith'
+				),
+				snippet.type.toUpperCase(),
+				refused ? refused.hook : ''
+			);
+		},
+		wrapper: () =>
+			sprintf(
+				/* translators: %s: tag name, style or script. */
+				__(
+					'The code is wrapped in <%s> tags. Saving removes them.',
+					'hooksmith'
+				),
+				tag
+			),
+		duplicate: () =>
+			__(
+				'Two placements are the same. Saving merges them.',
+				'hooksmith'
+			),
+		returns_value: () =>
+			__(
+				'This snippet returns a value. Since this update, filters and shortcodes use it. Check it, then save to clear this note.',
+				'hooksmith'
+			),
+		root_earlier: () =>
+			__(
+				"Root now runs before other plugins load. Check it doesn't call another plugin's functions, then save to clear this note.",
+				'hooksmith'
+			),
+		shortcode_clash: () => {
+			const shortcode = placements.find(
+				( p ) => p.hook === '@shortcode'
+			);
+			return sprintf(
+				/* translators: %s: shortcode name. */
+				__(
+					'[%s] is also registered by WordPress, the theme or another plugin; one of them replaces the other. Rename it.',
+					'hooksmith'
+				),
+				shortcode ? shortcode.shortcode : ''
+			);
+		},
+	};
+	return ( review || [] )
+		.filter( ( code ) => Object.hasOwn( notes, code ) )
+		.map( ( code ) => notes[ code ]() );
+}
+
+/**
+ * Text for a save notice code from the server, or null.
+ *
+ * @param {string} code Notice code.
+ * @param {string} type Snippet type.
+ * @return {string|null} Text.
+ */
+export function noticeText( code, type ) {
+	if ( code === 'wrapper_removed' ) {
+		return type === 'js'
+			? __(
+					'Removed the outer <script> tags. Hooksmith adds them when it prints the JS.',
+					'hooksmith'
+				)
+			: __(
+					'Removed the outer <style> tags. Hooksmith adds them when it prints the CSS.',
+					'hooksmith'
+				);
+	}
+	if ( code === 'placements_merged' ) {
+		return __( 'Removed a duplicate placement.', 'hooksmith' );
+	}
+	return null;
 }

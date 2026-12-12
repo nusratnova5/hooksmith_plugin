@@ -91,6 +91,22 @@
 	cursor: help;
 }
 
+.hksm-review {
+	border: 1px solid #dba617;
+	border-radius: 2px;
+	color: #614a00;
+	cursor: help;
+	font-size: 11px;
+	line-height: 1.6;
+	padding: 0 4px;
+	white-space: nowrap;
+}
+
+.hksm-placement-help {
+	flex-basis: 100%;
+	margin: 0;
+}
+
 .hksm-main {
 	background: #fff;
 	border: 1px solid #dcdcde;
@@ -136,6 +152,7 @@
 
 .hksm-placement {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: flex-end;
 	gap: 8px;
 

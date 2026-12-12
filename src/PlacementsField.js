@@ -3,8 +3,18 @@
  */
 import { __ } from '@wordpress/i18n';
 import { useState } from '@wordpress/element';
-import { Button, SelectControl, TextControl } from '@wordpress/components';
-import { presetIndex, presetsFor } from './utils';
+import {
+	Button,
+	Notice,
+	SelectControl,
+	TextControl,
+} from '@wordpress/components';
+import {
+	outputHookError,
+	placementHelp,
+	presetIndex,
+	presetsFor,
+} from './utils';
 
 export default function PlacementsField( { type, value, onChange } ) {
 	const presets = presetsFor( type );
@@ -26,6 +36,8 @@ export default function PlacementsField( { type, value, onChange } ) {
 					customRows.includes( index )
 				);
 				const isCustom = presets[ selected ]?.hook === '@custom';
+				const refused = outputHookError( type, placement.hook );
+				const help = placementHelp( type, placement.hook );
 				return (
 					<div className="hksm-placement" key={ index }>
 						<SelectControl
@@ -111,6 +123,20 @@ export default function PlacementsField( { type, value, onChange } ) {
 								);
 							} }
 						/>
+						{ refused && (
+							<Notice
+								className="hksm-placement-help"
+								status="error"
+								isDismissible={ false }
+							>
+								{ refused }
+							</Notice>
+						) }
+						{ ! refused && help && (
+							<p className="hksm-placement-help description">
+								{ help }
+							</p>
+						) }
 					</div>
 				);
 			} ) }

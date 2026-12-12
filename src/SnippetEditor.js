@@ -16,7 +16,14 @@ import {
 } from '@wordpress/components';
 import CodeEditor from './CodeEditor';
 import PlacementsField from './PlacementsField';
-import { TYPES, defaultPlacements, errorFromResponse, isDirty } from './utils';
+import {
+	TYPES,
+	defaultPlacements,
+	errorFromResponse,
+	isDirty,
+	noticeText,
+	reviewNotes,
+} from './utils';
 import { folderOrNone, folderToSend, normalizeTags } from './list';
 
 const FIELDS = [
@@ -127,7 +134,16 @@ export default function SnippetEditor( {
 				setSaved( row );
 				setDraft( toDraft( row ) );
 				setError( null );
-				setNotice( __( 'Snippet saved.', 'hooksmith' ) );
+				setNotice(
+					[
+						__( 'Snippet saved.', 'hooksmith' ),
+						...( row.notices || [] ).map( ( code ) =>
+							noticeText( code, row.type )
+						),
+					]
+						.filter( Boolean )
+						.join( ' ' )
+				);
 				onSaved( row );
 			} )
 			.catch( ( err ) => setError( errorFromResponse( err ) ) )
@@ -223,6 +239,7 @@ export default function SnippetEditor( {
 	};
 
 	const runtimeError = saved && saved.error;
+	const review = saved ? reviewNotes( saved.review, saved ) : [];
 	const errorLine =
 		( error && error.line ) || ( runtimeError && runtimeError.line ) || 0;
 
@@ -286,6 +303,15 @@ export default function SnippetEditor( {
 						runtimeError.line,
 						runtimeError.message
 					) }
+				</Notice>
+			) }
+			{ review.length > 0 && (
+				<Notice status="warning" isDismissible={ false }>
+					<ul className="hksm-review-notes">
+						{ review.map( ( note ) => (
+							<li key={ note }>{ note }</li>
+						) ) }
+					</ul>
 				</Notice>
 			) }
 			{ notice && ! error && (

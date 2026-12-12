@@ -8,6 +8,7 @@ import {
 	ToggleControl,
 	Tooltip,
 } from '@wordpress/components';
+import { reviewNotes } from './utils';
 
 function Row( { s, selected, checked, onSelect, onToggle, onCheck } ) {
 	return (
@@ -44,6 +45,16 @@ function Row( { s, selected, checked, onSelect, onToggle, onCheck } ) {
 					</span>
 				) }
 			</button>
+			{ s.review && s.review.length > 0 && (
+				<Tooltip text={ reviewNotes( s.review, s ).join( '\n' ) }>
+					<span
+						className="hksm-review"
+						aria-label={ reviewNotes( s.review, s ).join( ' ' ) }
+					>
+						{ __( 'Review', 'hooksmith' ) }
+					</span>
+				</Tooltip>
+			) }
 			{ s.error && (
 				<Tooltip text={ s.error.message }>
 					<span className="hksm-warn" aria-label={ s.error.message }>
