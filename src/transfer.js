@@ -325,7 +325,7 @@ export function reconcile(
  * @param {() => Promise<Object[]>}                                   args.reload           Loads the snippet list.
  * @param {number}                                                    args.maxIdBefore      Highest snippet id before the import.
  * @param {(n: number, of: number) => void}                           [args.onProgress]     Request number and requests so far.
- * @return {Promise<{imported: Map<number, number>, failed: Map<number, string>, notSent: number[]}>} Result.
+ * @return {Promise<{imported: Map<number, number>, failed: Map<number, string>, notSent: number[], historyFailed: number}>} Result.
  */
 export async function runImport( {
 	items,
@@ -338,6 +338,7 @@ export async function runImport( {
 	const imported = new Map();
 	const failed = new Map();
 	const confirmed = new Set();
+	let historyFailed = 0;
 	for ( const item of items ) {
 		if ( isTooLarge( item, importRequestMax ) ) {
 			failed.set( item.index, tooLargeText( importRequestMax ) );
@@ -418,6 +419,9 @@ export async function runImport( {
 			if ( batch[ c.index ] ) {
 				imported.set( batch[ c.index ].index, c.id );
 				confirmed.add( c.id );
+				if ( c.history_failed ) {
+					historyFailed++;
+				}
 			}
 		} );
 		( data.failed || [] ).forEach( ( f ) => {
@@ -449,7 +453,7 @@ export async function runImport( {
 	}
 
 	const notSent = queue.flat().map( ( item ) => item.index );
-	return { imported, failed, notSent };
+	return { imported, failed, notSent, historyFailed };
 }
 
 /**

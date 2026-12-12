@@ -375,5 +375,98 @@ export function noticeText( code, type ) {
 	if ( code === 'placements_merged' ) {
 		return __( 'Removed a duplicate placement.', 'hooksmith' );
 	}
+	if ( code === 'history_failed' ) {
+		return __(
+			"The snippet was saved, but this version couldn't be added to its history.",
+			'hooksmith'
+		);
+	}
 	return null;
+}
+
+const WARNING_NOTICES = [ 'history_failed' ];
+
+/**
+ * A revision time (ISO 8601 UTC) in the browser's time zone and locale.
+ *
+ * @param {string} iso Time, e.g. 2026-12-12T10:04:00Z.
+ * @return {string} Formatted time.
+ */
+export function formatTime( iso ) {
+	return new Intl.DateTimeFormat( undefined, {
+		dateStyle: 'medium',
+		timeStyle: 'short',
+	} ).format( new Date( iso ) );
+}
+
+/**
+ * Save notices split into those joined to "Snippet saved." and those shown as a separate warning.
+ *
+ * @param {string[]|undefined} codes Notice codes from a save response.
+ * @return {{info: string[], warning: string[]}} Codes by kind.
+ */
+export function splitNotices( codes ) {
+	const all = codes || [];
+	return {
+		info: all.filter( ( code ) => ! WARNING_NOTICES.includes( code ) ),
+		warning: all.filter( ( code ) => WARNING_NOTICES.includes( code ) ),
+	};
+}
+
+/**
+ * Whether two snippets or versions hold the same code, type and placements.
+ *
+ * @param {Object} a Snippet, draft or revision.
+ * @param {Object} b Snippet, draft or revision.
+ * @return {boolean} Same content.
+ */
+export function sameContent( a, b ) {
+	return (
+		a.type === b.type &&
+		a.code === b.code &&
+		JSON.stringify( a.placements ) === JSON.stringify( b.placements )
+	);
+}
+
+/**
+ * A draft with a revision's code, type and placements; everything else is kept.
+ *
+ * @param {Object} draft    Editor draft.
+ * @param {Object} revision Revision with code.
+ * @return {Object} New draft.
+ */
+export function restoreDraft( draft, revision ) {
+	return {
+		...draft,
+		type: revision.type,
+		code: revision.code,
+		placements: revision.placements,
+	};
+}
+
+/**
+ * A placement in words: its preset label, or the hook name and priority.
+ *
+ * @param {Object} placement Placement.
+ * @param {string} type      Snippet type.
+ * @return {string} Summary.
+ */
+export function placementSummary( placement, type ) {
+	if ( placement.hook === '@shortcode' ) {
+		return `[${ placement.shortcode }]`;
+	}
+	const preset = presetsFor( type ).find(
+		( p ) => p.hook === placement.hook && p.priority === placement.priority
+	);
+	if ( preset ) {
+		return preset.label;
+	}
+	return placement.priority === 10
+		? placement.hook
+		: sprintf(
+				/* translators: 1: hook name, 2: priority. */
+				__( '%1$s (priority %2$d)', 'hooksmith' ),
+				placement.hook,
+				placement.priority
+			);
 }

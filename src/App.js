@@ -52,6 +52,8 @@ function readCollapsed() {
 export default function App() {
 	const [ snippets, setSnippets ] = useState( [] );
 	const [ folders, setFolders ] = useState( [] );
+	// Save notices for the snippet about to open, e.g. a copy whose history couldn't be saved.
+	const [ openNotices, setOpenNotices ] = useState( [] );
 	const [ selected, setSelected ] = useState( null );
 	const [ reload, setReload ] = useState( 0 );
 	const [ error, setError ] = useState( '' );
@@ -175,6 +177,7 @@ export default function App() {
 			return;
 		}
 		dirty.current = false;
+		setOpenNotices( [] );
 		setSelected( id );
 	};
 
@@ -544,9 +547,14 @@ export default function App() {
 									?.enabled
 							}
 							onDirtyChange={ onDirtyChange }
+							initialNotices={ openNotices }
 							onSaved={ ( row ) => {
 								load();
 								dirty.current = false;
+								// A new snippet reopens under its id: carry its save notices across.
+								setOpenNotices(
+									selected === NEW ? row.notices || [] : []
+								);
 								if ( selected === NEW ) {
 									setSelected( row.id );
 								}
@@ -555,6 +563,7 @@ export default function App() {
 							onDuplicated={ ( row ) => {
 								load();
 								dirty.current = false;
+								setOpenNotices( row.notices || [] );
 								setSelected( row.id );
 							} }
 							onDeleted={ () => {

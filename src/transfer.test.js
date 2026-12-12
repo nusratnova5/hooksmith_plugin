@@ -233,6 +233,28 @@ describe( 'runImport', () => {
 		expect( total( r ) ).toBe( 2 );
 	} );
 
+	it( 'J-10 counts snippets whose history could not be saved', async () => {
+		const items = serialize( [ { title: 'a' }, { title: 'b' } ] );
+		const r = await runImport( {
+			items,
+			importRequestMax: 8388608,
+			send: async () => ( {
+				status: 200,
+				data: {
+					created: [
+						{ index: 0, id: 5, history_failed: true },
+						{ index: 1, id: 6 },
+					],
+					failed: [],
+				},
+			} ),
+			reload: async () => [],
+			maxIdBefore: 4,
+		} );
+		expect( r.imported.size ).toBe( 2 );
+		expect( r.historyFailed ).toBe( 1 );
+	} );
+
 	it( 'maps per-snippet failures to file positions', async () => {
 		const items = serialize( [ { title: 'a' }, { title: 'b' } ] );
 		const r = await runImport( {

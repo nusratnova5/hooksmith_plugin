@@ -324,6 +324,20 @@ export default function ImportDialog( {
 					<p>
 						<strong>{ importSummary( result ) }</strong>
 					</p>
+					{ result.historyFailed > 0 && (
+						<p className="hksm-import-note">
+							{ sprintf(
+								/* translators: %d: number of imported snippets. */
+								_n(
+									"Version history couldn't be saved for %d imported snippet.",
+									"Version history couldn't be saved for %d imported snippets.",
+									result.historyFailed,
+									'hooksmith'
+								),
+								result.historyFailed
+							) }
+						</p>
+					) }
 					{ result.imported.size > 0 && (
 						<>
 							<h3>{ __( 'Imported', 'hooksmith' ) }</h3>

@@ -16,13 +16,18 @@ import {
 } from '@wordpress/components';
 import CodeEditor from './CodeEditor';
 import PlacementsField from './PlacementsField';
+import HistoryModal from './HistoryModal';
 import {
 	TYPES,
 	defaultPlacements,
 	errorFromResponse,
+	formatTime,
 	isDirty,
 	noticeText,
+	restoreDraft,
 	reviewNotes,
+	sameContent,
+	splitNotices,
 } from './utils';
 import { folderOrNone, folderToSend, normalizeTags } from './list';
 
@@ -62,12 +67,22 @@ export default function SnippetEditor( {
 	onDuplicated,
 	onDeleted,
 	onDirtyChange,
+	initialNotices = [],
 } ) {
 	const [ saved, setSaved ] = useState( null );
 	const [ draft, setDraft ] = useState( id ? null : EMPTY );
 	const [ busy, setBusy ] = useState( false );
 	const [ error, setError ] = useState( null );
-	const [ notice, setNotice ] = useState( '' );
+	const [ notice, setNotice ] = useState( () =>
+		splitNotices( initialNotices )
+			.info.map( ( code ) => noticeText( code ) )
+			.filter( Boolean )
+			.join( ' ' )
+	);
+	const [ warnings, setWarnings ] = useState(
+		() => splitNotices( initialNotices ).warning
+	);
+	const [ historyOpen, setHistoryOpen ] = useState( false );
 
 	useEffect( () => {
 		if ( ! id ) {
@@ -131,19 +146,19 @@ export default function SnippetEditor( {
 			},
 		} )
 			.then( ( row ) => {
+				const { info, warning } = splitNotices( row.notices );
 				setSaved( row );
 				setDraft( toDraft( row ) );
 				setError( null );
 				setNotice(
 					[
 						__( 'Snippet saved.', 'hooksmith' ),
-						...( row.notices || [] ).map( ( code ) =>
-							noticeText( code, row.type )
-						),
+						...info.map( ( code ) => noticeText( code, row.type ) ),
 					]
 						.filter( Boolean )
 						.join( ' ' )
 				);
+				setWarnings( warning );
 				onSaved( row );
 			} )
 			.catch( ( err ) => setError( errorFromResponse( err ) ) )
@@ -238,6 +253,37 @@ export default function SnippetEditor( {
 		} );
 	};
 
+	// Restore loads a saved version into the editor; the user then saves it like any edit.
+	const restore = ( version ) => {
+		if (
+			saved &&
+			! sameContent( saved, draft ) &&
+			// eslint-disable-next-line no-alert
+			! window.confirm(
+				__(
+					'Replace your unsaved changes with this version?',
+					'hooksmith'
+				)
+			)
+		) {
+			return;
+		}
+		setDraft( ( d ) => restoreDraft( d, version ) );
+		setHistoryOpen( false );
+		setError( null );
+		setWarnings( [] );
+		setNotice(
+			sprintf(
+				/* translators: %s: date and time the version was saved. */
+				__(
+					'Version from %s loaded into the editor. Review it, then click Save to restore it.',
+					'hooksmith'
+				),
+				formatTime( version.created_at )
+			)
+		);
+	};
+
 	const runtimeError = saved && saved.error;
 	const review = saved ? reviewNotes( saved.review, saved ) : [];
 	const errorLine =
@@ -319,6 +365,19 @@ export default function SnippetEditor( {
 					{ notice }
 				</Notice>
 			) }
+			{ warnings.map( ( code ) => (
+				<Notice
+					key={ code }
+					status="warning"
+					onRemove={ () =>
+						setWarnings( ( list ) =>
+							list.filter( ( c ) => c !== code )
+						)
+					}
+				>
+					{ noticeText( code ) }
+				</Notice>
+			) ) }
 
 			<CodeEditor
 				value={ draft.code }
@@ -392,6 +451,15 @@ export default function SnippetEditor( {
 				{ id > 0 && (
 					<Button
 						variant="secondary"
+						disabled={ busy }
+						onClick={ () => setHistoryOpen( true ) }
+					>
+						{ __( 'History', 'hooksmith' ) }
+					</Button>
+				) }
+				{ id > 0 && (
+					<Button
+						variant="secondary"
 						disabled={ busy || dirty }
 						onClick={ duplicate }
 					>
@@ -409,6 +477,16 @@ export default function SnippetEditor( {
 					{ __( 'Save', 'hooksmith' ) }
 				</Button>
 			</div>
+
+			{ historyOpen && (
+				<HistoryModal
+					snippetId={ id }
+					title={ draft.title }
+					draft={ draft }
+					onRestore={ restore }
+					onClose={ () => setHistoryOpen( false ) }
+				/>
+			) }
 		</div>
 	);
 }

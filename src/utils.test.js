@@ -13,6 +13,10 @@ import {
 	placementHelp,
 	reviewNotes,
 	noticeText,
+	restoreDraft,
+	sameContent,
+	splitNotices,
+	placementSummary,
 } from './utils';
 import fixture from '../tests/fixtures/non-output-hooks.json';
 
@@ -226,5 +230,111 @@ describe( 'Phase 2c helpers', () => {
 			'Removed a duplicate placement.'
 		);
 		expect( noticeText( 'nope', 'php' ) ).toBeNull();
+	} );
+} );
+
+describe( 'revisions (2b)', () => {
+	const draft = {
+		title: 'T',
+		description: 'D',
+		type: 'php',
+		code: 'a',
+		placements: [ { hook: 'plugins_loaded', priority: 10, shortcode: '' } ],
+		enabled: true,
+		folder_id: 3,
+		tags: [ 'x' ],
+	};
+	const css = {
+		id: 9,
+		type: 'css',
+		code: 'b{}',
+		placements: [ { hook: 'wp_head', priority: 10, shortcode: '' } ],
+	};
+
+	it( 'J-05 restoreDraft replaces code, type and placements only', () => {
+		expect( restoreDraft( draft, css ) ).toEqual( {
+			...draft,
+			type: 'css',
+			code: 'b{}',
+			placements: css.placements,
+		} );
+		expect( draft.type ).toBe( 'php' );
+	} );
+
+	it( 'J-06 restoring the saved version is not dirty', () => {
+		const edited = { ...draft, code: 'changed' };
+		const savedAsRevision = {
+			id: 1,
+			type: draft.type,
+			code: draft.code,
+			placements: draft.placements,
+		};
+		expect( isDirty( draft, edited ) ).toBe( true );
+		expect(
+			isDirty( draft, restoreDraft( edited, savedAsRevision ) )
+		).toBe( false );
+	} );
+
+	it( 'sameContent compares type, code and placements only', () => {
+		expect( sameContent( draft, { ...draft, title: 'Other' } ) ).toBe(
+			true
+		);
+		expect( sameContent( draft, css ) ).toBe( false );
+		expect(
+			sameContent( draft, {
+				...draft,
+				placements: [ { hook: 'init', priority: 10, shortcode: '' } ],
+			} )
+		).toBe( false );
+	} );
+
+	it( 'J-07 history_failed text', () => {
+		expect( noticeText( 'history_failed' ) ).toBe(
+			"The snippet was saved, but this version couldn't be added to its history."
+		);
+	} );
+
+	it( 'J-08 splitNotices', () => {
+		expect(
+			splitNotices( [
+				'wrapper_removed',
+				'history_failed',
+				'placements_merged',
+			] )
+		).toEqual( {
+			info: [ 'wrapper_removed', 'placements_merged' ],
+			warning: [ 'history_failed' ],
+		} );
+		expect( splitNotices( undefined ) ).toEqual( {
+			info: [],
+			warning: [],
+		} );
+	} );
+
+	it( 'J-09 placementSummary', () => {
+		expect(
+			placementSummary(
+				{ hook: 'plugins_loaded', priority: 10, shortcode: '' },
+				'php'
+			)
+		).toBe( 'Plugins loaded' );
+		expect(
+			placementSummary(
+				{ hook: 'my_hook', priority: 5, shortcode: '' },
+				'php'
+			)
+		).toBe( 'my_hook (priority 5)' );
+		expect(
+			placementSummary(
+				{ hook: 'my_hook', priority: 10, shortcode: '' },
+				'php'
+			)
+		).toBe( 'my_hook' );
+		expect(
+			placementSummary(
+				{ hook: '@shortcode', priority: 10, shortcode: 'my_tag' },
+				'php'
+			)
+		).toBe( '[my_tag]' );
 	} );
 } );

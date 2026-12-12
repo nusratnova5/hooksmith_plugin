@@ -44,6 +44,7 @@ export default function CodeEditor( {
 	errorLine,
 	onChange,
 	onSave,
+	readOnly = false,
 } ) {
 	const parent = useRef();
 	const view = useRef();
@@ -64,7 +65,9 @@ export default function CodeEditor( {
 								key: 'Mod-s',
 								preventDefault: true,
 								run: () => {
-									callbacks.current.onSave();
+									if ( callbacks.current.onSave ) {
+										callbacks.current.onSave();
+									}
 									return true;
 								},
 							},
@@ -74,8 +77,10 @@ export default function CodeEditor( {
 					oneDark,
 					lang.current.of( language( type ) ),
 					error.current.of( errorHighlight( errorLine ) ),
+					EditorState.readOnly.of( readOnly ),
+					EditorView.editable.of( ! readOnly ),
 					EditorView.updateListener.of( ( update ) => {
-						if ( update.docChanged ) {
+						if ( update.docChanged && callbacks.current.onChange ) {
 							callbacks.current.onChange(
 								update.state.doc.toString()
 							);
