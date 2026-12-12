@@ -38,6 +38,163 @@ class Test_Runner extends HKSM_TestCase {
 		return (string) ob_get_clean();
 	}
 
+	/**
+	 * Make an enabled PHP snippet on a filter hook and return what the filter gives back.
+	 */
+	private function filtered( string $code, string $hook = 'hksm_test_filter' ) {
+		$this->make_snippet( array( 'code' => $code, 'placements' => $this->on( $hook ) ) );
+		Runner::run( Store::manifest() );
+		return apply_filters( $hook, 'original', 'a2', 'a3' );
+	}
+
+	private function table_queries( callable $fn ): int {
+		$count = 0;
+		$watch = static function ( $query ) use ( &$count ) {
+			if ( false !== strpos( (string) $query, Store::table() ) ) {
+				++$count;
+			}
+			return $query;
+		};
+		add_filter( 'query', $watch );
+		$fn();
+		remove_filter( 'query', $watch );
+		return $count;
+	}
+
+	public function test_F01_return_replaces() {
+		$this->assertSame( 'changed', $this->filtered( "return 'changed';" ) );
+	}
+
+	public function test_F02_the_content_append() {
+		// Priority 1: before core's formatting, which then wraps the changed text.
+		$this->make_snippet( array( 'code' => "return \$args[0] . '!';", 'placements' => $this->on( 'the_content', 1 ) ) );
+		Runner::run( Store::manifest() );
+		$this->assertSame( '<p>Hi!</p>', trim( apply_filters( 'the_content', 'Hi' ) ) );
+	}
+
+	public function test_F03_return_false_replaces() {
+		// Regression (spec 7.1.2): before Phase 2c the return value was dropped and this stayed 'original'.
+		$this->assertFalse( $this->filtered( 'return false;' ) );
+	}
+
+	public function test_F04_early_exit_blanks_content() {
+		// Priority 100: after core's own content filters, so false is what the theme receives.
+		$this->make_snippet( array( 'code' => "if ( true ) {\n\treturn false;\n}\nreturn \$args[0];", 'placements' => $this->on( 'the_content', 100 ) ) );
+		Runner::run( Store::manifest() );
+		$content = apply_filters( 'the_content', 'Hi' );
+		$this->assertFalse( $content );
+		$this->assertSame( '', $this->capture( static function () use ( $content ) { echo $content; } ) ); // phpcs:ignore
+	}
+
+	public function test_F05_comments_open_false() {
+		$post = self::factory()->post->create( array( 'comment_status' => 'open' ) );
+		$this->assertTrue( comments_open( $post ) );
+		$this->make_snippet( array( 'code' => 'return false;', 'placements' => $this->on( 'comments_open' ) ) );
+		Runner::run( Store::manifest() );
+		$this->assertFalse( comments_open( $post ) );
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'replacing_values' )]
+	public function test_F06_values_replace( string $code, $expected ) {
+		$this->assertSame( $expected, $this->filtered( $code ) );
+	}
+
+	public static function replacing_values(): array {
+		return array(
+			'true'        => array( 'return true;', true ),
+			'zero'        => array( 'return 0;', 0 ),
+			'empty'       => array( "return '';", '' ),
+			'empty array' => array( 'return array();', array() ),
+		);
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'unchanged_codes' )]
+	public function test_F07_null_leaves_value( string $code ) {
+		$this->assertSame( 'original', $this->filtered( $code ) );
+	}
+
+	public static function unchanged_codes(): array {
+		return array(
+			'bare return' => array( 'return;' ),
+			'no return'   => array( '$x = 1;' ),
+			'null'        => array( 'return null;' ),
+		);
+	}
+
+	public function test_F08_return_first_arg() {
+		$this->assertSame( 'original', $this->filtered( 'return $args[0];' ) );
+	}
+
+	public function test_F09_exception_leaves_value_records() {
+		$this->assertSame( 'original', $this->filtered( "throw new \\Exception( 'x' );" ) );
+		$row = Store::get( (int) Store::manifest()[0]['id'] );
+		$this->assertTrue( $row['enabled'] );
+		$this->assertSame( 'x', $row['error_message'] );
+	}
+
+	public function test_F10_error_switches_off_leaves_value() {
+		$this->assertSame( 'original', $this->filtered( 'undefined_function_xyz();' ) );
+		$this->assertSame( array(), Store::manifest() );
+	}
+
+	public function test_F11_switched_off_not_called_again() {
+		$this->filtered( "update_option( 'hksm_f11', (int) get_option( 'hksm_f11' ) + 1 );\nundefined_function_xyz();" );
+		$this->assertSame( 'original', apply_filters( 'hksm_test_filter', 'original' ) );
+		$this->assertSame( 1, (int) get_option( 'hksm_f11' ) );
+	}
+
+	public function test_F12_snippets_chain_by_priority() {
+		$this->make_snippet( array( 'code' => "return \$args[0] . 'B';", 'placements' => $this->on( 'hksm_test_filter', 20 ) ) );
+		$this->make_snippet( array( 'code' => "return \$args[0] . 'A';", 'placements' => $this->on( 'hksm_test_filter', 10 ) ) );
+		Runner::run( Store::manifest() );
+		$this->assertSame( 'originalAB', apply_filters( 'hksm_test_filter', 'original' ) );
+	}
+
+	public function test_F13_chains_with_plain_callbacks() {
+		add_filter(
+			'hksm_test_filter',
+			static function ( $v ) {
+				return $v . 'P';
+			},
+			20
+		);
+		$this->assertSame( 'SP', $this->filtered( "return 'S';" ) );
+	}
+
+	public function test_F14_all_args_reach_args() {
+		$this->assertSame( 'original,a2,a3', $this->filtered( "return implode( ',', \$args );" ) );
+	}
+
+	public function test_F15_action_return_ignored() {
+		$id = $this->make_snippet( array( 'code' => "return 'x';", 'placements' => $this->on( 'hksm_test_action' ) ) );
+		Runner::run( Store::manifest() );
+		do_action( 'hksm_test_action' );
+		$this->assertSame( '', Store::get( $id )['error_message'] );
+	}
+
+	public function test_F16_root_return_ignored() {
+		$id = $this->make_snippet( array( 'code' => 'return false;', 'placements' => $this->on( '@root' ) ) );
+		Runner::run( Store::manifest() );
+		$row = Store::get( $id );
+		$this->assertTrue( $row['enabled'] );
+		$this->assertSame( '', $row['error_message'] );
+	}
+
+	public function test_F17_two_hooks_same_snippet() {
+		$this->make_snippet( array( 'code' => "return 'changed';", 'placements' => array_merge( $this->on( 'hksm_test_filter' ), $this->on( 'hksm_test_filter_2' ) ) ) );
+		Runner::run( Store::manifest() );
+		$this->assertSame( 'changed', apply_filters( 'hksm_test_filter', 'original' ) );
+		$this->assertSame( 'changed', apply_filters( 'hksm_test_filter_2', 'original' ) );
+	}
+
+	public function test_N11_repeat_exception_no_query() {
+		$this->filtered( "throw new \\Exception( 'x' );" );
+		remove_all_filters( 'hksm_test_filter' );
+		Runner::reset();
+		Runner::run( Store::manifest() );
+		$this->assertSame( 0, $this->table_queries( fn() => apply_filters( 'hksm_test_filter', 'original' ) ) );
+	}
+
 	public function test_V05_restore_without_tokenizer_keeps_snippet_on() {
 		$id = $this->make_snippet( array( 'code' => 'echo "ran";', 'placements' => $this->on( 'hksm_tv5' ) ) );
 		unlink( $this->snippet_path( $id ) );

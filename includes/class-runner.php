@@ -50,6 +50,13 @@ final class Runner {
 	private static $disabled = array();
 
 	/**
+	 * Stored error hash per snippet, from the manifest: a repeated error needs no database read.
+	 *
+	 * @var array<int,string>
+	 */
+	private static $errs = array();
+
+	/**
 	 * Whether a fatal error was already handled this request.
 	 *
 	 * @var bool
@@ -159,8 +166,11 @@ final class Runner {
 		$groups = array();
 
 		foreach ( $manifest as $entry ) {
-			$id      = (int) $entry['id'];
-			$type    = (string) $entry['type'];
+			$id   = (int) $entry['id'];
+			$type = (string) $entry['type'];
+
+			self::$errs[ $id ] = (string) ( $entry['err'] ?? '' );
+
 			$payload = self::load( $id, Compiler::path( Compiler::filename( $id, (string) $entry['hash'] ) ), (string) $entry['hash'] );
 			if ( null === $payload ) {
 				continue;
@@ -233,23 +243,27 @@ final class Runner {
 	/**
 	 * Call a PHP snippet, isolating whatever it throws.
 	 *
-	 * @param int                $id   Snippet id.
-	 * @param \Closure           $snippet Compiled snippet.
-	 * @param array<int,mixed>   $args Hook or shortcode arguments.
+	 * @param int              $id        Snippet id.
+	 * @param \Closure         $snippet   Compiled snippet.
+	 * @param array<int,mixed> $args      Hook or shortcode arguments.
+	 * @param bool             $shortcode Whether a shortcode is calling it.
+	 * @return mixed What the snippet returned; null when it threw or is switched off.
 	 */
-	public static function call( int $id, \Closure $snippet, array $args ): void {
+	public static function call( int $id, \Closure $snippet, array $args, bool $shortcode = false ) {
 		if ( isset( self::$disabled[ $id ] ) ) {
-			return;
+			return null;
 		}
 		$previous      = self::$current;
 		self::$current = array(
-			'id'   => $id,
-			'path' => self::$paths[ $id ] ?? '',
+			'id'        => $id,
+			'path'      => self::$paths[ $id ] ?? '',
+			'shortcode' => $shortcode,
 		);
 		try {
-			$snippet( ...$args );
+			return $snippet( ...$args );
 		} catch ( \Throwable $e ) {
 			self::fail( $id, $e );
+			return null;
 		} finally {
 			self::$current = $previous;
 		}
@@ -364,6 +378,7 @@ final class Runner {
 		self::$paths         = array();
 		self::$reported      = array();
 		self::$disabled      = array();
+		self::$errs          = array();
 		self::$fatal_handled = false;
 	}
 
@@ -392,8 +407,9 @@ final class Runner {
 			add_action(
 				$hook,
 				static function ( ...$args ) use ( $id, $snippet ) {
-					self::call( $id, $snippet, $args );
-					return $args[0] ?? null; // Leave the value untouched when the hook is a filter.
+					$result = self::call( $id, $snippet, $args );
+					// A filter takes the snippet's value; null (no return, or a failure) leaves the value as it was.
+					return null === $result ? ( $args[0] ?? null ) : $result;
 				},
 				$priority,
 				99
@@ -533,12 +549,26 @@ final class Runner {
 		}
 
 		$disable = $e instanceof \Error;
+		if ( ! $disable && self::seen( $id, $message, $line ) ) {
+			return; // Already stored: no database read on every request.
+		}
 		if ( $disable ) {
 			self::$disabled[ $id ] = true;
 		}
 		if ( ! Store::record_error( $id, $message, $line, $disable ) && $disable ) {
 			Store::rebuild_manifest();
 		}
+	}
+
+	/**
+	 * Whether this error is the one already stored for the snippet (per the manifest's hash).
+	 *
+	 * @param int    $id      Snippet id.
+	 * @param string $message Error message.
+	 * @param int    $line    Editor line.
+	 */
+	private static function seen( int $id, string $message, int $line ): bool {
+		return '' !== ( self::$errs[ $id ] ?? '' ) && Store::error_hash( $message, $line ) === self::$errs[ $id ];
 	}
 
 	/**
