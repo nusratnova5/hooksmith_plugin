@@ -113,9 +113,15 @@ final class Conditions {
 				return self::bad( __( 'At most 50 URL rules.', 'hooksmith' ) );
 			}
 			$rules = array();
+			$kept  = is_array( $stored['urls'] ?? null ) ? $stored['urls'] : array();
 			foreach ( $c['urls'] as $input ) {
 				if ( ! is_string( $input ) ) {
 					return self::bad( __( 'Specific URLs must be a list of rules.', 'hooksmith' ) );
+				}
+				// Stored rules are already normalized (decoded): normalizing them again would decode twice.
+				if ( in_array( $input, $kept, true ) ) {
+					$rules[] = $input;
+					continue;
 				}
 				$rule = self::normalize_rule( $input );
 				if ( is_wp_error( $rule ) ) {
@@ -377,7 +383,8 @@ final class Conditions {
 			$type  = $page['type'];
 			$path  = $page['path'];
 			$found = '' !== $path && post_type_exists( $type ) && is_post_type_viewable( $type ) ? get_page_by_path( $path, OBJECT, $type ) : null;
-			if ( $found instanceof \WP_Post && 'trash' !== $found->post_status ) {
+			// get_page_by_path() also searches attachments: only the exported type counts.
+			if ( $found instanceof \WP_Post && $type === $found->post_type && 'trash' !== $found->post_status ) {
 				$pages[] = array( 'id' => $found->ID );
 			} else {
 				$pages[] = array(

@@ -456,6 +456,9 @@ final class Store {
 			),
 			ARRAY_A
 		);
+		if ( '' !== $wpdb->last_error ) {
+			return; // The table isn't upgraded yet (or the read failed): keep the manifest that runs now.
+		}
 
 		$list = array();
 		foreach ( $rows ? $rows : array() as $row ) {
