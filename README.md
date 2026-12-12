@@ -15,7 +15,7 @@ Front-end requests run no database queries: the manifest is autoloaded and files
 
 ## Setup
 
-Requirements: PHP 7.4+, WordPress 6.6+. Development uses PHP 8.x, Composer 2, Node 20+, and a local MySQL.
+Requirements: PHP 8.3+, WordPress 6.6+, and the PHP extensions tokenizer and mbstring. Development uses PHP 8.x, Composer 2, Node 20+, and a local MySQL.
 
 ```bash
 composer install

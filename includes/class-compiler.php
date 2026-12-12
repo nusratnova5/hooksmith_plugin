@@ -42,6 +42,13 @@ final class Compiler {
 	private static $compiling = null;
 
 	/**
+	 * Whether token_get_all() is available; null detects it. Tests set it to simulate a missing extension.
+	 *
+	 * @var bool|null
+	 */
+	private static $tokenizer = null;
+
+	/**
 	 * Storage dir per blog id.
 	 *
 	 * @var array<int,string>
@@ -112,6 +119,13 @@ final class Compiler {
 			return $guard . 'return ' . var_export( $code, true ) . ";\n"; // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Exports the snippet as inert data.
 		}
 
+		if ( ! ( self::$tokenizer ?? function_exists( 'token_get_all' ) ) ) {
+			return new \WP_Error(
+				'hksm_missing_extension',
+				__( 'PHP snippets need the PHP extension tokenizer. Ask your host to enable it.', 'hooksmith' ),
+				array( 'status' => 500 )
+			);
+		}
 		$code = self::normalize( $code );
 		$scan = self::scan( $code );
 		if ( is_wp_error( $scan ) ) {

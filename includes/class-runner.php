@@ -478,8 +478,9 @@ final class Runner {
 		$result = Compiler::compile( $id, (string) $row['type'], (string) $row['code'] );
 		if ( is_wp_error( $result ) ) {
 			// Code the compiler rejects (after a PHP upgrade, say) stays rejected: switch the snippet off so it is
-			// not compiled again on every request. A write failure clears once the folder is writable, so it stays on.
-			$disable = 'hksm_write_failed' !== $result->get_error_code();
+			// not compiled again on every request. A write failure or a missing extension clears once the server is
+			// fixed, so the snippet stays on.
+			$disable = ! in_array( $result->get_error_code(), array( 'hksm_write_failed', 'hksm_missing_extension' ), true );
 			$data    = $result->get_error_data();
 			Store::record_error( $id, $result->get_error_message(), (int) ( is_array( $data ) ? ( $data['line'] ?? 0 ) : 0 ), $disable );
 			if ( $disable ) {

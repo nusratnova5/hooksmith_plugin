@@ -50,6 +50,53 @@ class Test_Lifecycle extends HKSM_TestCase {
 		return (string) ob_get_clean();
 	}
 
+	private function set_tokenizer( ?bool $value ): void {
+		$prop = new ReflectionProperty( Compiler::class, 'tokenizer' );
+		$prop->setValue( null, $value );
+	}
+
+	public function test_V01_header_minimums() {
+		if ( ! function_exists( 'get_plugin_data' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/plugin.php';
+		}
+		$data = get_plugin_data( HKSM_FILE, false, false );
+		$this->assertSame( '8.3', $data['RequiresPHP'] );
+		$this->assertSame( '6.6', $data['RequiresWP'] );
+	}
+
+	public function test_V02_activation_stops_on_missing_extension() {
+		$this->expectException( WPDieException::class );
+		$this->expectExceptionMessageMatches( '/hksm_fake_ext/' );
+		\Hooksmith\check_extensions( array( 'tokenizer', 'hksm_fake_ext' ) );
+	}
+
+	public function test_V02b_present_extensions_pass() {
+		\Hooksmith\check_extensions();
+		$this->assertSame( array(), \Hooksmith\missing_extensions() );
+		$this->assertSame( array( 'hksm_fake_ext' ), \Hooksmith\missing_extensions( array( 'tokenizer', 'hksm_fake_ext' ) ) );
+	}
+
+	public function test_V03_admin_notice_names_missing() {
+		$this->assertStringContainsString( 'mbstring', Admin::extension_notice( array( 'mbstring' ) ) );
+		$this->assertSame( '', Admin::extension_notice( array() ) );
+		wp_set_current_user( self::$admin );
+		$this->assertStringNotContainsString( 'PHP extensions', $this->notices() );
+	}
+
+	public function test_V06_recompile_without_tokenizer_keeps_old_file() {
+		$id     = $this->make_snippet( array( 'code' => 'echo 1;' ) );
+		$legacy = $this->make_legacy( $id, 'echo 1;' );
+		update_option( 'hksm_compiler_version', '1' );
+		$this->set_tokenizer( false );
+		try {
+			\Hooksmith\recompile_all();
+		} finally {
+			$this->set_tokenizer( null );
+		}
+		$this->assertSame( $legacy, Store::get( $id )['file_hash'] );
+		$this->assertFileExists( $this->snippet_path( $id ) );
+	}
+
 	public function test_activate_creates_everything() {
 		$this->drop_everything();
 		$this->assertFalse( $this->table_exists() );

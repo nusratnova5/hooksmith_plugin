@@ -85,11 +85,34 @@ final class Admin {
 	}
 
 	/**
+	 * Escaped notice text for missing PHP extensions, or '' when none is missing.
+	 *
+	 * @param string[] $missing Missing extension names.
+	 */
+	public static function extension_notice( array $missing ): string {
+		if ( ! $missing ) {
+			return '';
+		}
+		return esc_html(
+			sprintf(
+				/* translators: %s: comma-separated PHP extension names. */
+				__( 'Hooksmith needs the PHP extensions tokenizer and mbstring. Missing: %s. Ask your host to enable it.', 'hooksmith' ),
+				implode( ', ', $missing )
+			)
+		);
+	}
+
+	/**
 	 * Notices for auto-disabled snippets, restored files and Safe Mode.
 	 */
 	public static function notices(): void {
 		if ( ! current_user_can( capability() ) ) {
 			return;
+		}
+
+		$extensions = self::extension_notice( missing_extensions() );
+		if ( '' !== $extensions ) {
+			wp_admin_notice( $extensions, array( 'type' => 'error' ) );
 		}
 
 		$page = admin_url( 'admin.php?page=' . self::SLUG );

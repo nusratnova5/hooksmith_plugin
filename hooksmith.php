@@ -4,7 +4,7 @@
  * Description:       Write PHP, CSS, JS and HTML snippets and run them safely at chosen hooks.
  * Version:           0.1.0
  * Requires at least: 6.6
- * Requires PHP:      7.4
+ * Requires PHP:      8.3
  * License:           GPL-2.0-or-later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
  * Text Domain:       hooksmith
@@ -207,11 +207,52 @@ function on_fatal_args( $args, $error ): array {
 }
 
 /**
+ * PHP extensions Hooksmith needs that this server lacks.
+ *
+ * @param string[] $required Extension names.
+ * @return string[]
+ */
+function missing_extensions( array $required = array( 'tokenizer', 'mbstring' ) ): array {
+	return array_values(
+		array_filter(
+			$required,
+			static function ( string $name ): bool {
+				return ! extension_loaded( $name );
+			}
+		)
+	);
+}
+
+/**
+ * Stop activation when a required PHP extension is missing.
+ *
+ * @param string[] $required Extension names.
+ */
+function check_extensions( array $required = array( 'tokenizer', 'mbstring' ) ): void {
+	$missing = missing_extensions( $required );
+	if ( ! $missing ) {
+		return;
+	}
+	wp_die(
+		esc_html(
+			sprintf(
+				/* translators: %s: comma-separated PHP extension names. */
+				__( 'Hooksmith needs the PHP extensions tokenizer and mbstring. Missing: %s. Ask your host to enable it.', 'hooksmith' ),
+				implode( ', ', $missing )
+			)
+		),
+		'',
+		array( 'back_link' => true )
+	);
+}
+
+/**
  * Activation: set up this site, or every site when network-activated.
  *
  * @param bool $network_wide Whether the plugin is being network-activated.
  */
 function activate( $network_wide = false ): void {
+	check_extensions();
 	if ( is_multisite() && $network_wide ) {
 		foreach ( get_sites(
 			array(

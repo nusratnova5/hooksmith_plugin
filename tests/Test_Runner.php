@@ -38,6 +38,27 @@ class Test_Runner extends HKSM_TestCase {
 		return (string) ob_get_clean();
 	}
 
+	public function test_V05_restore_without_tokenizer_keeps_snippet_on() {
+		$id = $this->make_snippet( array( 'code' => 'echo "ran";', 'placements' => $this->on( 'hksm_tv5' ) ) );
+		unlink( $this->snippet_path( $id ) );
+		$prop = new ReflectionProperty( \Hooksmith\Compiler::class, 'tokenizer' );
+		$prop->setValue( null, false );
+		try {
+			Runner::run( Store::manifest() );
+		} finally {
+			$prop->setValue( null, null );
+		}
+		$row = Store::get( $id );
+		$this->assertTrue( $row['enabled'] );
+		$this->assertNotSame( '', $row['error_message'] );
+		$this->assertContains( $id, wp_list_pluck( Store::manifest(), 'id' ) );
+
+		Runner::reset();
+		Runner::run( Store::manifest() );
+		$this->assertFileExists( $this->snippet_path( $id ) );
+		$this->assertSame( 'ran', $this->capture( fn() => do_action( 'hksm_tv5' ) ) );
+	}
+
 	public function test_php_on_custom_hook_gets_args() {
 		$this->make_snippet( array( 'code' => 'echo $args[0] + $args[1];', 'placements' => $this->on( 'hksm_t1' ) ) );
 		Runner::run( Store::manifest() );

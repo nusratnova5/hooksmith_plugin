@@ -9,6 +9,22 @@ use Hooksmith\Compiler;
 
 class Test_Compiler extends HKSM_TestCase {
 
+	public function tear_down() {
+		$prop = new ReflectionProperty( Compiler::class, 'tokenizer' );
+		$prop->setValue( null, null );
+		parent::tear_down();
+	}
+
+	public function test_V04_build_without_tokenizer() {
+		$prop = new ReflectionProperty( Compiler::class, 'tokenizer' );
+		$prop->setValue( null, false );
+		$r = Compiler::build( 'php', 'echo 1;' );
+		$this->assertWPError( $r );
+		$this->assertSame( 'hksm_missing_extension', $r->get_error_code() );
+		$this->assertSame( 500, $r->get_error_data()['status'] );
+		$this->assertIsString( Compiler::build( 'css', 'a{}' ) );
+	}
+
 	public function test_ensure_dir_secures_storage() {
 		$this->assertTrue( Compiler::ensure_dir() );
 		$dir = Compiler::dir();
