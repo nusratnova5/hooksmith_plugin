@@ -9,6 +9,7 @@ Code snippets for WordPress: PHP, CSS, JS and HTML snippets compiled to integrit
 - `includes/class-runner.php`: runs when the plugin file loads. Verifies each file's SHA-256 (restores tampered or missing files from the DB; a snippet whose code no longer compiles is switched off instead of retried on every request), attaches placements, and isolates errors. `\Error` and fatals disable a snippet (including a fatal in another file whose stack trace leads back to a snippet); `\Exception` is only recorded.
 - `includes/class-rest.php`: `hooksmith/v1` routes for the admin app.
 - `includes/class-revisions.php`: the `{prefix}hksm_revisions` table. `Rest::save()` keeps the newest 20 versions (code, type, placements, author, time) of each snippet; the editor's History window reads them. Never read on the front end.
+- `includes/class-conditions.php`: a snippet's conditions (Where, Who, Specific pages, Specific URLs). Saved as a JSON column and checked on save (`Rest::save()`); copied in compact form into the manifest only for snippets that have them, and checked in memory inside each hook, shortcode and CSS/JS group callback. A check that fails for any reason doesn't match: the snippet doesn't run and gets one warning. Export carries pages by post type and path, never by id.
 - `includes/class-admin.php`: menu page, assets, notices.
 - `src/`: React + CodeMirror 6 admin app, built into `build/`.
 
@@ -95,6 +96,9 @@ If you've lost the link, the key is the `hksm_safe_mode_key` option. Use the con
 
 ## Known limits (v1)
 
+- Conditions are execution filters, not security boundaries. Front end only and Admin only both match requests through `admin-ajax.php`, and Logged in only says that some user is logged in. A snippet that handles AJAX actions, forms or other sensitive requests must still check capabilities and nonces itself.
+- Logged in / Logged out output can be cached by a full-page cache and shown to the wrong visitors; the editor warns about this but can't detect a cache. Snippets whose own code varies by visitor have the same risk.
+- Under WP-CLI, Where conditions match neither front end nor admin. This is not covered by an automated test (the test runner can't define `WP_CLI` in a separate process).
 - PHP snippets run inside a closure. `namespace`, `use` imports and `declare` are rejected on save.
 - Top-level named functions, classes, interfaces, traits and enums in a PHP snippet are declared once per request, even when the snippet runs on a hook that fires many times. A name that clashes with other code is still a fatal on the first run, and isolation disables the snippet. Declarations inside braces (for example `if ( ... ) { function x() {} }`) are left as written. The variable `$hksm_declared` is reserved for this.
 - Saving an enabled PHP snippet rejects a function or class name that already exists or that another enabled snippet declares. A declaration counts as guarded when it sits in braces, after a brace-less `if`/`else`, in an `if: ... endif;` block, or after an early return whose condition checks that same name: `if ( function_exists( 'x' ) ) return;` (or `{ ...; return; }`), with one positive `function_exists()`, `class_exists()`, `interface_exists()`, `trait_exists()` or `enum_exists()` call and a literal name, or several joined by `||`. Any other early return, such as `if ( is_admin() ) return;`, guards nothing. Names that exist only in some requests (loaded lazily by another plugin, or by a class autoloader) are not seen.
