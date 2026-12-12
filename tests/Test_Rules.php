@@ -54,6 +54,13 @@ class Test_Rules extends HKSM_TestCase {
 		);
 	}
 
+	public function test_O00b_condition_hooks_match_fixture() {
+		$fixture = json_decode( (string) file_get_contents( __DIR__ . '/fixtures/condition-hooks.json' ), true );
+		$this->assertSame( $fixture['early'], \Hooksmith\Conditions::EARLY_HOOKS );
+		$this->assertSame( $fixture['early_prefixes'], \Hooksmith\Conditions::EARLY_PREFIXES );
+		$this->assertSame( $fixture['who_early'], \Hooksmith\Conditions::WHO_EARLY_HOOKS );
+	}
+
 	public function test_O00_constant_matches_fixture() {
 		$fixture = json_decode( (string) file_get_contents( __DIR__ . '/fixtures/non-output-hooks.json' ), true );
 		$this->assertSame( $fixture['hooks'], Rest::NON_OUTPUT_HOOKS );

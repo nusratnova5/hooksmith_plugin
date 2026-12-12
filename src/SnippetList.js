@@ -8,7 +8,7 @@ import {
 	ToggleControl,
 	Tooltip,
 } from '@wordpress/components';
-import { reviewNotes } from './utils';
+import { hasConditions, reviewNotes } from './utils';
 
 function Row( { s, selected, checked, onSelect, onToggle, onCheck } ) {
 	return (
@@ -61,6 +61,11 @@ function Row( { s, selected, checked, onSelect, onToggle, onCheck } ) {
 						⚠
 					</span>
 				</Tooltip>
+			) }
+			{ hasConditions( s.conditions ) && (
+				<span className="hksm-cond-tag">
+					{ __( 'Conditions', 'hooksmith' ) }
+				</span>
 			) }
 			<span className={ `hksm-badge hksm-badge-${ s.type }` }>
 				{ s.type.toUpperCase() }

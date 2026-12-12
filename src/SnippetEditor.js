@@ -17,8 +17,10 @@ import {
 import CodeEditor from './CodeEditor';
 import PlacementsField from './PlacementsField';
 import HistoryModal from './HistoryModal';
+import ConditionsPanel from './ConditionsPanel';
 import {
 	TYPES,
+	DEFAULT_CONDITIONS,
 	defaultPlacements,
 	errorFromResponse,
 	formatTime,
@@ -27,6 +29,7 @@ import {
 	restoreDraft,
 	reviewNotes,
 	sameContent,
+	saveBlocked,
 	saveNoticeText,
 } from './utils';
 import { folderOrNone, folderToSend, normalizeTags } from './list';
@@ -40,6 +43,7 @@ const FIELDS = [
 	'enabled',
 	'folder_id',
 	'tags',
+	'conditions',
 ];
 
 function toDraft( row ) {
@@ -55,6 +59,7 @@ const EMPTY = {
 	enabled: true,
 	folder_id: 0,
 	tags: [],
+	conditions: DEFAULT_CONDITIONS,
 };
 
 export default function SnippetEditor( {
@@ -137,7 +142,7 @@ export default function SnippetEditor( {
 	}, [ dirty ] );
 
 	const save = () => {
-		if ( busy || ! draft ) {
+		if ( busy || ! draft || saveBlocked( draft.conditions ) ) {
 			return;
 		}
 		setBusy( true );
@@ -288,6 +293,7 @@ export default function SnippetEditor( {
 		);
 	};
 
+	const blocked = saveBlocked( draft.conditions );
 	const runtimeError = saved && saved.error;
 	const review = saved ? reviewNotes( saved.review, saved ) : [];
 	const errorLine =
@@ -397,6 +403,14 @@ export default function SnippetEditor( {
 				onChange={ ( placements ) => set( { placements } ) }
 			/>
 
+			<ConditionsPanel
+				conditions={ draft.conditions }
+				placements={ draft.placements }
+				type={ draft.type }
+				pageLabels={ saved && saved.page_labels }
+				onChange={ ( conditions ) => set( { conditions } ) }
+			/>
+
 			<div className="hksm-editor-meta">
 				<SelectControl
 					__next40pxDefaultSize
@@ -475,12 +489,13 @@ export default function SnippetEditor( {
 				<Button
 					variant="primary"
 					isBusy={ busy }
-					disabled={ busy }
+					disabled={ busy || Boolean( blocked ) }
 					onClick={ save }
 				>
 					{ __( 'Save', 'hooksmith' ) }
 				</Button>
 			</div>
+			{ blocked && <p className="hksm-save-hint">{ blocked }</p> }
 
 			{ historyOpen && (
 				<HistoryModal

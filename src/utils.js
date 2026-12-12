@@ -1,7 +1,7 @@
 /**
  * Pure helpers for the Hooksmith admin app.
  */
-import { __, sprintf } from '@wordpress/i18n';
+import { __, _n, sprintf } from '@wordpress/i18n';
 
 export const TYPES = [ 'php', 'css', 'js', 'html' ];
 
@@ -150,6 +150,7 @@ const FIELDS = [
 	'enabled',
 	'folder_id',
 	'tags',
+	'conditions',
 ];
 
 /**
@@ -334,6 +335,22 @@ export function reviewNotes( review, snippet ) {
 				"Root now runs before other plugins load. Check it doesn't call another plugin's functions, then save to clear this note.",
 				'hooksmith'
 			),
+		pages_missing: () => {
+			const pages =
+				( snippet.conditions && snippet.conditions.pages ) || [];
+			const missing = pages.filter( ( p ) => p && p.missing ).length;
+			return sprintf(
+				/* translators: 1: pages not found, 2: pages chosen. */
+				_n(
+					"%1$d of %2$d page wasn't found on this site. Choose it again or remove it.",
+					"%1$d of %2$d pages weren't found on this site. Choose them again or remove them.",
+					missing,
+					'hooksmith'
+				),
+				missing,
+				pages.length
+			);
+		},
 		shortcode_clash: () => {
 			const shortcode = placements.find(
 				( p ) => p.hook === '@shortcode'
@@ -490,4 +507,201 @@ export function placementSummary( placement, type ) {
 				placement.hook,
 				placement.priority
 			);
+}
+
+/**
+ * Placements that run before WordPress knows the page (mirror of Conditions::EARLY_HOOKS; the server decides).
+ */
+export const EARLY_HOOKS = [
+	'@root',
+	'muplugins_loaded',
+	'plugins_loaded',
+	'setup_theme',
+	'after_setup_theme',
+	'set_current_user',
+	'init',
+	'widgets_init',
+	'wp_loaded',
+	'parse_request',
+	'send_headers',
+	'pre_get_posts',
+	'admin_init',
+	'admin_menu',
+	'current_screen',
+	'login_init',
+	'rest_api_init',
+];
+
+export const EARLY_PREFIXES = [ 'wp_ajax_', 'admin_post_', 'rest_' ];
+
+/**
+ * Placements that run before WordPress identifies the visitor (mirror of Conditions::WHO_EARLY_HOOKS).
+ */
+export const WHO_EARLY_HOOKS = [
+	'@root',
+	'muplugins_loaded',
+	'plugins_loaded',
+	'setup_theme',
+	'after_setup_theme',
+];
+
+export const DEFAULT_CONDITIONS = {
+	where: 'any',
+	who: 'any',
+	pages: null,
+	urls: null,
+};
+
+const conditionsOf = ( c ) => ( { ...DEFAULT_CONDITIONS, ...( c || {} ) } );
+
+/**
+ * Whether any condition is set.
+ *
+ * @param {Object|undefined} c Conditions.
+ * @return {boolean} Has conditions.
+ */
+export function hasConditions( c ) {
+	const all = conditionsOf( c );
+	return (
+		all.where !== 'any' ||
+		all.who !== 'any' ||
+		all.pages !== null ||
+		all.urls !== null
+	);
+}
+
+const isEarly = ( hook ) =>
+	EARLY_HOOKS.includes( hook ) ||
+	EARLY_PREFIXES.some( ( prefix ) => hook.startsWith( prefix ) );
+
+const placementLabel = ( hook ) =>
+	( {
+		'@root': __( 'Root', 'hooksmith' ),
+		plugins_loaded: __( 'Plugins loaded', 'hooksmith' ),
+		after_setup_theme: __( 'After setup theme', 'hooksmith' ),
+		init: __( 'Init', 'hooksmith' ),
+	} )[ hook ] || hook;
+
+/**
+ * Choices the save would refuse, in the server's words (Conditions::placement_clash; the server decides).
+ *
+ * @param {Object}   c          Conditions.
+ * @param {Object[]} placements Placements.
+ * @return {string[]} Errors (at most one, as the server reports the first).
+ */
+export function conditionErrors( c, placements ) {
+	const all = conditionsOf( c );
+	const pages = all.pages !== null;
+	if ( pages && all.where === 'admin' ) {
+		return [
+			__(
+				"Specific pages can't be used with Admin only: no page is viewed in the admin.",
+				'hooksmith'
+			),
+		];
+	}
+	for ( const { hook } of placements || [] ) {
+		if ( all.who !== 'any' && WHO_EARLY_HOOKS.includes( hook ) ) {
+			return [
+				sprintf(
+					/* translators: %s: placement name. */
+					__(
+						"Logged in / Logged out can't be used with %s: WordPress hasn't identified the visitor yet. Use Init or a later placement.",
+						'hooksmith'
+					),
+					placementLabel( hook )
+				),
+			];
+		}
+		if ( pages && isEarly( hook ) ) {
+			return [
+				sprintf(
+					/* translators: %s: placement name. */
+					__(
+						"Specific pages can't be used with %s: WordPress doesn't know the page yet. Use a later placement such as Frontend head.",
+						'hooksmith'
+					),
+					placementLabel( hook )
+				),
+			];
+		}
+	}
+	return [];
+}
+
+/**
+ * The note for Specific pages on a custom hook the editor can't place in time, or null.
+ *
+ * @param {Object}   c          Conditions.
+ * @param {Object[]} placements Placements.
+ * @param {string}   type       Snippet type.
+ * @return {string|null} Note.
+ */
+export function customHookPagesNote( c, placements, type ) {
+	if ( conditionsOf( c ).pages === null ) {
+		return null;
+	}
+	const custom = ( placements || [] ).some(
+		( { hook } ) =>
+			hook &&
+			hook !== '@shortcode' &&
+			! isEarly( hook ) &&
+			! presetsFor( type ).some( ( p ) => p.hook === hook )
+	);
+	return custom
+		? __(
+				"If this hook runs before WordPress knows which page is being viewed, Specific pages won't match.",
+				'hooksmith'
+			)
+		: null;
+}
+
+/**
+ * Why Save is off: a ticked list with nothing in it. Null when saving is allowed.
+ *
+ * @param {Object} c Conditions.
+ * @return {string|null} Hint.
+ */
+export function saveBlocked( c ) {
+	const all = conditionsOf( c );
+	if ( Array.isArray( all.pages ) && all.pages.length === 0 ) {
+		return __( 'Choose at least one page', 'hooksmith' );
+	}
+	if ( Array.isArray( all.urls ) && all.urls.length === 0 ) {
+		return __( 'Add at least one URL rule', 'hooksmith' );
+	}
+	return null;
+}
+
+/**
+ * Whether to show the page-cache warning: only for Logged in / Logged out.
+ *
+ * @param {Object} c Conditions.
+ * @return {boolean} Show.
+ */
+export function showCacheWarning( c ) {
+	return conditionsOf( c ).who !== 'any';
+}
+
+/**
+ * URL rules from the box: one per line, trimmed, blank lines dropped. The server normalizes them.
+ *
+ * @param {string} text Box text.
+ * @return {string[]} Rules.
+ */
+export function urlsFromText( text ) {
+	return String( text || '' )
+		.split( /\r?\n/ )
+		.map( ( line ) => line.trim() )
+		.filter( Boolean );
+}
+
+/**
+ * The box text for saved rules.
+ *
+ * @param {string[]|null} urls Rules.
+ * @return {string} Text.
+ */
+export function urlsToText( urls ) {
+	return ( urls || [] ).join( '\n' );
 }

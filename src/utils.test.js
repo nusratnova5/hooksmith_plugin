@@ -18,8 +18,20 @@ import {
 	splitNotices,
 	placementSummary,
 	saveNoticeText,
+	EARLY_HOOKS,
+	EARLY_PREFIXES,
+	WHO_EARLY_HOOKS,
+	DEFAULT_CONDITIONS,
+	hasConditions,
+	conditionErrors,
+	customHookPagesNote,
+	saveBlocked,
+	showCacheWarning,
+	urlsFromText,
+	urlsToText,
 } from './utils';
 import fixture from '../tests/fixtures/non-output-hooks.json';
+import conditionHooks from '../tests/fixtures/condition-hooks.json';
 
 describe( 'defaultPlacements', () => {
 	it( 'uses plugins_loaded for PHP', () => {
@@ -352,5 +364,135 @@ describe( 'saveNoticeText', () => {
 			notice: 'Snippet saved.',
 			warnings: [],
 		} );
+	} );
+} );
+
+const on = ( hook ) => [ { hook, priority: 10, shortcode: '' } ];
+const cond = ( c ) => ( { ...DEFAULT_CONDITIONS, ...c } );
+
+describe( 'conditions', () => {
+	it( 'J-11 mirrors the server hook lists', () => {
+		expect( EARLY_HOOKS ).toEqual( conditionHooks.early );
+		expect( EARLY_PREFIXES ).toEqual( conditionHooks.early_prefixes );
+		expect( WHO_EARLY_HOOKS ).toEqual( conditionHooks.who_early );
+	} );
+
+	it( 'J-12 blocks saving a ticked, empty list', () => {
+		expect( saveBlocked( cond( { pages: [] } ) ) ).toBe(
+			'Choose at least one page'
+		);
+		expect( saveBlocked( cond( { urls: [] } ) ) ).toBe(
+			'Add at least one URL rule'
+		);
+		expect( saveBlocked( DEFAULT_CONDITIONS ) ).toBeNull();
+		expect(
+			saveBlocked( cond( { pages: [ { id: 1 } ], urls: [ '/a' ] } ) )
+		).toBeNull();
+	} );
+
+	it( 'J-13 shows the server refusals first', () => {
+		const pages = cond( { pages: [ { id: 1 } ] } );
+		expect( conditionErrors( pages, on( 'init' ), 'php' ) ).toEqual( [
+			"Specific pages can't be used with Init: WordPress doesn't know the page yet. Use a later placement such as Frontend head.",
+		] );
+		expect(
+			conditionErrors( pages, on( 'wp_ajax_x' ), 'php' )[ 0 ]
+		).toContain( 'used with wp_ajax_x:' );
+		expect(
+			conditionErrors(
+				{ ...pages, where: 'admin' },
+				on( 'wp_head' ),
+				'css'
+			)
+		).toEqual( [
+			"Specific pages can't be used with Admin only: no page is viewed in the admin.",
+		] );
+		expect(
+			conditionErrors(
+				cond( { who: 'in' } ),
+				on( 'plugins_loaded' ),
+				'php'
+			)
+		).toEqual( [
+			"Logged in / Logged out can't be used with Plugins loaded: WordPress hasn't identified the visitor yet. Use Init or a later placement.",
+		] );
+		expect(
+			conditionErrors( cond( { who: 'out' } ), on( '@root' ), 'php' )[ 0 ]
+		).toContain( 'used with Root:' );
+		expect(
+			conditionErrors( cond( { who: 'in' } ), on( 'init' ), 'php' )
+		).toEqual( [] );
+		expect( conditionErrors( pages, on( 'my_hook' ), 'php' ) ).toEqual(
+			[]
+		);
+		expect( customHookPagesNote( pages, on( 'my_hook' ), 'php' ) ).toBe(
+			"If this hook runs before WordPress knows which page is being viewed, Specific pages won't match."
+		);
+		expect(
+			customHookPagesNote( pages, on( 'wp_head' ), 'css' )
+		).toBeNull();
+		expect(
+			customHookPagesNote( DEFAULT_CONDITIONS, on( 'my_hook' ), 'php' )
+		).toBeNull();
+	} );
+
+	it( 'J-14 warns about page caches only for Who', () => {
+		expect( showCacheWarning( cond( { who: 'in' } ) ) ).toBe( true );
+		expect( showCacheWarning( cond( { who: 'out' } ) ) ).toBe( true );
+		expect( showCacheWarning( DEFAULT_CONDITIONS ) ).toBe( false );
+		expect(
+			showCacheWarning( cond( { where: 'front', urls: [ '/a' ] } ) )
+		).toBe( false );
+	} );
+
+	it( 'J-15 reads and writes the URL box', () => {
+		expect( urlsFromText( '/a\n\n /b \n' ) ).toEqual( [ '/a', '/b' ] );
+		expect( urlsFromText( '' ) ).toEqual( [] );
+		expect( urlsFromText( '/a\r\n/b' ) ).toEqual( [ '/a', '/b' ] );
+		expect( urlsToText( [ '/a', '/b' ] ) ).toBe( '/a\n/b' );
+		expect( urlsToText( null ) ).toBe( '' );
+	} );
+
+	it( 'J-16 counts conditions, dirtiness and the missing-pages note', () => {
+		expect( hasConditions( DEFAULT_CONDITIONS ) ).toBe( false );
+		expect( hasConditions( undefined ) ).toBe( false );
+		expect( hasConditions( cond( { where: 'front' } ) ) ).toBe( true );
+		expect( hasConditions( cond( { urls: [] } ) ) ).toBe( true );
+		const saved = {
+			title: 'T',
+			description: '',
+			type: 'css',
+			code: 'a{}',
+			placements: on( 'wp_head' ),
+			enabled: true,
+			folder_id: 0,
+			tags: [],
+			conditions: DEFAULT_CONDITIONS,
+		};
+		expect( isDirty( saved, { ...saved } ) ).toBe( false );
+		expect(
+			isDirty( saved, { ...saved, conditions: cond( { who: 'in' } ) } )
+		).toBe( true );
+		const pages = [
+			{ id: 4 },
+			{ missing: { type: 'page', path: 'a' } },
+			{ missing: { type: 'page', path: 'b' } },
+		];
+		expect(
+			reviewNotes( [ 'pages_missing' ], {
+				...saved,
+				conditions: cond( { pages } ),
+			} )
+		).toEqual( [
+			"2 of 3 pages weren't found on this site. Choose them again or remove them.",
+		] );
+		expect(
+			reviewNotes( [ 'pages_missing' ], {
+				...saved,
+				conditions: cond( { pages: pages.slice( 0, 2 ) } ),
+			} )
+		).toEqual( [
+			"1 of 2 page wasn't found on this site. Choose it again or remove it.",
+		] );
 	} );
 } );
