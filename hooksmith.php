@@ -40,6 +40,7 @@ require_once HKSM_DIR . 'includes/class-bulk.php';
 require_once HKSM_DIR . 'includes/class-transfer.php';
 require_once HKSM_DIR . 'includes/class-review.php';
 require_once HKSM_DIR . 'includes/class-revisions.php';
+require_once HKSM_DIR . 'includes/class-conditions.php';
 require_once HKSM_DIR . 'includes/class-admin.php';
 
 /**
