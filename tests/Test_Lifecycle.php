@@ -97,6 +97,131 @@ class Test_Lifecycle extends HKSM_TestCase {
 		$this->assertFileExists( $this->snippet_path( $id ) );
 	}
 
+	private function table_queries( callable $fn ): int {
+		$count = 0;
+		$watch = static function ( $query ) use ( &$count ) {
+			if ( false !== strpos( (string) $query, Store::table() ) ) {
+				++$count;
+			}
+			return $query;
+		};
+		add_filter( 'query', $watch );
+		$fn();
+		remove_filter( 'query', $watch );
+		return $count;
+	}
+
+	private function manifest_err( int $id ): ?string {
+		foreach ( Store::manifest() as $entry ) {
+			if ( $entry['id'] === $id ) {
+				return $entry['err'] ?? null;
+			}
+		}
+		return null;
+	}
+
+	public function test_N10_record_error_rebuilds_manifest_with_hash() {
+		$id = $this->make_snippet( array( 'code' => 'echo 1;' ) );
+		$this->assertSame( '', $this->manifest_err( $id ) );
+		Store::record_error( $id, 'Warning: x', 2, false );
+		$this->assertSame( 12, strlen( Store::error_hash( 'Warning: x', 2 ) ) );
+		$this->assertSame( substr( hash( 'sha256', "Warning: x\n2" ), 0, 12 ), Store::error_hash( 'Warning: x', 2 ) );
+		$this->assertSame( '', Store::error_hash( '', 0 ) );
+		$this->assertSame( Store::error_hash( 'Warning: x', 2 ), $this->manifest_err( $id ) );
+		$writes = did_action( 'update_option_hksm_manifest' );
+		Store::record_error( $id, 'Warning: x', 2, false );
+		$this->assertSame( $writes, did_action( 'update_option_hksm_manifest' ) );
+	}
+
+	public function test_A02_disable_adds_to_list() {
+		$id = $this->make_snippet( array( 'code' => 'echo 1;' ) );
+		Store::record_error( $id, 'boom', 1, true );
+		$this->assertSame( array( $id ), Store::disabled_ids() );
+		$this->assertNotContains( $id, wp_list_pluck( Store::manifest(), 'id' ) );
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'clearing_actions' )]
+	public function test_A03_enable_clear_delete_remove_from_list( string $action ) {
+		wp_set_current_user( self::$admin );
+		$id = $this->make_snippet( array( 'code' => 'echo 1;' ) );
+		Store::record_error( $id, 'boom', 1, true );
+		if ( 'delete' === $action ) {
+			$response = $this->rest( 'DELETE', "/snippets/$id" );
+		} else {
+			$response = $this->rest( 'PUT', "/snippets/$id", array( $action => true ) );
+		}
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( array(), Store::disabled_ids() );
+	}
+
+	public static function clearing_actions(): array {
+		return array(
+			'enable'      => array( 'enabled' ),
+			'clear error' => array( 'clear_error' ),
+			'delete'      => array( 'delete' ),
+		);
+	}
+
+	public function test_A01_no_snippet_query_without_errors() {
+		wp_set_current_user( self::$admin );
+		$this->make_snippet( array( 'code' => 'echo 1;' ) );
+		$this->assertSame( 0, $this->table_queries( fn() => $this->notices() ) );
+	}
+
+	public function test_A04_stale_ids_repaired() {
+		wp_set_current_user( self::$admin );
+		$on = $this->make_snippet( array( 'code' => 'echo 1;' ) );
+		Store::set_disabled_ids( array( $on, 999 ) );
+		$this->assertStringNotContainsString( 'switched off these snippets', $this->notices() );
+		$this->assertSame( array(), Store::disabled_ids() );
+	}
+
+	public function test_A02b_notice_lists_switched_off() {
+		wp_set_current_user( self::$admin );
+		$id = $this->make_snippet( array( 'title' => 'Broken one', 'code' => 'echo 1;' ) );
+		Store::record_error( $id, 'boom', 1, true );
+		$html = $this->notices();
+		$this->assertStringContainsString( 'Broken one', $html );
+		$this->assertStringContainsString( 'boom', $html );
+	}
+
+	public function test_A05_restored_notice_uses_named_rows() {
+		wp_set_current_user( self::$admin );
+		$id = $this->make_snippet( array( 'title' => 'Restored one', 'code' => 'echo 1;' ) );
+		update_option( 'hksm_restored', array( $id ), false );
+		$this->assertStringContainsString( 'Restored one', $this->notices() );
+		$this->assertFalse( get_option( 'hksm_restored' ) );
+	}
+
+	public function test_A06_upgrade_rebuilds_list() {
+		$id = $this->make_snippet( array( 'code' => 'echo 1;' ) );
+		Store::update(
+			$id,
+			array(
+				'enabled'       => false,
+				'error_message' => 'old',
+			)
+		);
+		delete_option( 'hksm_disabled_ids' );
+		update_option( 'hksm_compiler_version', '1' );
+		\Hooksmith\setup_site();
+		$this->assertSame( array( $id ), Store::disabled_ids() );
+	}
+
+	public function test_A07_multisite_per_site() {
+		if ( ! is_multisite() ) {
+			$this->markTestSkipped( 'Multisite only.' );
+		}
+		$blog = self::factory()->blog->create();
+		switch_to_blog( $blog );
+		\Hooksmith\setup_site();
+		$id = $this->make_snippet( array( 'code' => 'echo 1;' ) );
+		Store::record_error( $id, 'boom', 1, true );
+		$this->assertSame( array( $id ), Store::disabled_ids() );
+		restore_current_blog();
+		$this->assertSame( array(), Store::disabled_ids() );
+	}
+
 	public function test_activate_creates_everything() {
 		$this->drop_everything();
 		$this->assertFalse( $this->table_exists() );

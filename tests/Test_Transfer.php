@@ -61,7 +61,7 @@ class Test_Transfer extends HKSM_TestCase {
 	private function count_rebuilds( callable $fn ): int {
 		$count = 0;
 		$watch = static function ( $query ) use ( &$count ) {
-			if ( 0 === strpos( ltrim( (string) $query ), 'SELECT id, type, placements, file_hash FROM' ) ) {
+			if ( 0 === strpos( ltrim( (string) $query ), 'SELECT id, type, placements, file_hash, error_message, error_line FROM' ) ) {
 				++$count;
 			}
 			return $query;

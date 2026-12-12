@@ -45,6 +45,7 @@ require_once HKSM_DIR . 'includes/class-admin.php';
  */
 function setup_site(): void {
 	Store::install();
+	Store::rebuild_disabled_ids();
 	Compiler::ensure_dir();
 	if ( ! get_option( 'hksm_safe_mode_key' ) ) {
 		update_option( 'hksm_safe_mode_key', wp_generate_password( 32, false ), false );

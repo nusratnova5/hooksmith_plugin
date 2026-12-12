@@ -79,7 +79,7 @@ class Test_Store extends WP_UnitTestCase {
 		$manifest = Store::manifest();
 		$this->assertSame( array( $a, $b, $c ), wp_list_pluck( $manifest, 'id' ) );
 		foreach ( $manifest as $entry ) {
-			$this->assertSame( array( 'id', 'type', 'placements', 'hash' ), array_keys( $entry ) );
+			$this->assertSame( array( 'id', 'type', 'placements', 'hash', 'err' ), array_keys( $entry ) );
 		}
 		$this->assertNotContains( $d, wp_list_pluck( $manifest, 'id' ) );
 		$this->assertNotContains( $e, wp_list_pluck( $manifest, 'id' ) );
@@ -113,7 +113,7 @@ class Test_Store extends WP_UnitTestCase {
 		};
 		$during = array();
 		$read   = static function ( $query ) use ( $try, &$during ) {
-			if ( 0 === strpos( ltrim( (string) $query ), 'SELECT id, type, placements, file_hash FROM' ) ) {
+			if ( 0 === strpos( ltrim( (string) $query ), 'SELECT id, type, placements, file_hash, error_message, error_line FROM' ) ) {
 				$during['read'] = $try();
 			}
 			return $query;

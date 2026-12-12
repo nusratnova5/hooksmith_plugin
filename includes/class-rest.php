@@ -499,6 +499,9 @@ final class Rest {
 			}
 		}
 		$row = Store::get( $id );
+		if ( $row && ( $row['enabled'] || '' === $row['error_message'] ) && in_array( $id, Store::disabled_ids(), true ) ) {
+			Store::set_disabled_ids( array_diff( Store::disabled_ids(), array( $id ) ) );
+		}
 		return $row ? $row : self::not_found();
 	}
 

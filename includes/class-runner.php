@@ -297,8 +297,9 @@ final class Runner {
 		self::$fatal_handled = true;
 
 		$line = self::same_file( $path, $file ) ? Compiler::editor_line( $fline ) : 0;
-		Store::record_error( $id, (string) ( $error['message'] ?? '' ), $line, true );
-		Store::rebuild_manifest();
+		if ( ! Store::record_error( $id, (string) ( $error['message'] ?? '' ), $line, true ) ) {
+			Store::rebuild_manifest(); // Nothing new to write; the manifest may still list the snippet.
+		}
 		return $id;
 	}
 
@@ -482,8 +483,7 @@ final class Runner {
 			// fixed, so the snippet stays on.
 			$disable = ! in_array( $result->get_error_code(), array( 'hksm_write_failed', 'hksm_missing_extension' ), true );
 			$data    = $result->get_error_data();
-			Store::record_error( $id, $result->get_error_message(), (int) ( is_array( $data ) ? ( $data['line'] ?? 0 ) : 0 ), $disable );
-			if ( $disable ) {
+			if ( ! Store::record_error( $id, $result->get_error_message(), (int) ( is_array( $data ) ? ( $data['line'] ?? 0 ) : 0 ), $disable ) && $disable ) {
 				Store::rebuild_manifest();
 			}
 			return null;
@@ -536,8 +536,7 @@ final class Runner {
 		if ( $disable ) {
 			self::$disabled[ $id ] = true;
 		}
-		Store::record_error( $id, $message, $line, $disable );
-		if ( $disable ) {
+		if ( ! Store::record_error( $id, $message, $line, $disable ) && $disable ) {
 			Store::rebuild_manifest();
 		}
 	}

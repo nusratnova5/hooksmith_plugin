@@ -116,13 +116,19 @@ final class Admin {
 		}
 
 		$page = admin_url( 'admin.php?page=' . self::SLUG );
-		$rows = Store::all();
 
-		$items = array();
-		foreach ( $rows as $row ) {
+		// Only the snippets on the switched-off list are read, so an admin page with nothing to report runs no query.
+		$disabled = Store::disabled_ids();
+		$items    = array();
+		$still    = array();
+		foreach ( $disabled ? Store::get_many( $disabled ) : array() as $row ) {
 			if ( ! $row['enabled'] && '' !== $row['error_message'] ) {
+				$still[] = (int) $row['id'];
 				$items[] = sprintf( '<li><strong>%s</strong> (#%d): %s</li>', esc_html( $row['title'] ), (int) $row['id'], esc_html( $row['error_message'] ) );
 			}
+		}
+		if ( count( $still ) !== count( $disabled ) ) {
+			Store::set_disabled_ids( $still ); // Repair ids that were cleared or deleted elsewhere.
 		}
 		if ( $items ) {
 			wp_admin_notice(
@@ -138,10 +144,8 @@ final class Admin {
 		$restored = array_map( 'intval', (array) get_option( 'hksm_restored', array() ) );
 		if ( $restored ) {
 			$names = array();
-			foreach ( $rows as $row ) {
-				if ( in_array( $row['id'], $restored, true ) ) {
-					$names[] = sprintf( '<li><strong>%s</strong> (#%d)</li>', esc_html( $row['title'] ), (int) $row['id'] );
-				}
+			foreach ( Store::get_many( $restored ) as $row ) {
+				$names[] = sprintf( '<li><strong>%s</strong> (#%d)</li>', esc_html( $row['title'] ), (int) $row['id'] );
 			}
 			delete_option( 'hksm_restored' );
 			if ( $names ) {

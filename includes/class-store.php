@@ -305,29 +305,35 @@ final class Store {
 	 */
 	public static function delete( int $id ): bool {
 		global $wpdb;
-		return (bool) $wpdb->delete( self::table(), array( 'id' => $id ), array( '%d' ) );
+		$deleted = (bool) $wpdb->delete( self::table(), array( 'id' => $id ), array( '%d' ) );
+		if ( $deleted && in_array( $id, self::disabled_ids(), true ) ) {
+			self::set_disabled_ids( array_diff( self::disabled_ids(), array( $id ) ) );
+		}
+		return $deleted;
 	}
 
 	/**
-	 * Store an error for a snippet, optionally disabling it. Skips the write when nothing changes.
+	 * Record an error on a snippet, optionally switching it off. Writes only when something changes; every write
+	 * rebuilds the manifest, so its error hash stays current, and a switched-off snippet joins hksm_disabled_ids.
 	 *
 	 * @param int    $id      Snippet id.
 	 * @param string $message Error message.
-	 * @param int    $line    Editor line (0 = unknown).
-	 * @param bool   $disable Whether to disable the snippet.
+	 * @param int    $line    Editor line, or 0.
+	 * @param bool   $disable Switch the snippet off.
+	 * @return bool Whether anything was written.
 	 */
-	public static function record_error( int $id, string $message, int $line, bool $disable ): void {
+	public static function record_error( int $id, string $message, int $line, bool $disable ): bool {
 		global $wpdb;
 		$current = $wpdb->get_row(
 			$wpdb->prepare( 'SELECT enabled, error_message, error_line FROM %i WHERE id = %d', self::table(), $id ),
 			ARRAY_A
 		);
 		if ( ! $current ) {
-			return;
+			return false;
 		}
 		$same = $current['error_message'] === $message && (int) $current['error_line'] === $line;
 		if ( $same && ! ( $disable && (int) $current['enabled'] ) ) {
-			return;
+			return false;
 		}
 
 		$data = array(
@@ -339,6 +345,50 @@ final class Store {
 			$data['enabled'] = false;
 		}
 		self::update( $id, $data );
+		if ( $disable ) {
+			self::set_disabled_ids( array_merge( self::disabled_ids(), array( $id ) ) );
+		}
+		self::rebuild_manifest();
+		return true;
+	}
+
+	/**
+	 * Short hash of a stored error, kept in the manifest so a repeated error needs no database read.
+	 *
+	 * @param string $message Error message.
+	 * @param int    $line    Editor line.
+	 */
+	public static function error_hash( string $message, int $line ): string {
+		return '' === $message ? '' : substr( hash( 'sha256', $message . "\n" . $line ), 0, 12 );
+	}
+
+	/**
+	 * Ids of snippets switched off by an error (read by the admin notices).
+	 *
+	 * @return int[]
+	 */
+	public static function disabled_ids(): array {
+		return array_map( 'intval', (array) get_option( 'hksm_disabled_ids', array() ) );
+	}
+
+	/**
+	 * Replace the list of snippets switched off by an error.
+	 *
+	 * @param int[] $ids Snippet ids.
+	 */
+	public static function set_disabled_ids( array $ids ): void {
+		update_option( 'hksm_disabled_ids', array_values( array_unique( array_map( 'intval', $ids ) ) ), true );
+	}
+
+	/**
+	 * Rebuild hksm_disabled_ids from the table: snippets that are off and carry an error.
+	 */
+	public static function rebuild_disabled_ids(): void {
+		global $wpdb;
+		$ids = $wpdb->get_col(
+			$wpdb->prepare( "SELECT id FROM %i WHERE enabled = %d AND error_message <> ''", self::table(), 0 )
+		);
+		self::set_disabled_ids( array_map( 'intval', (array) $ids ) );
 	}
 
 	/**
@@ -393,7 +443,7 @@ final class Store {
 		global $wpdb;
 		$rows = $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT id, type, placements, file_hash FROM %i WHERE enabled = %d AND file_hash <> ''",
+				"SELECT id, type, placements, file_hash, error_message, error_line FROM %i WHERE enabled = %d AND file_hash <> ''",
 				self::table(),
 				1
 			),
@@ -408,6 +458,7 @@ final class Store {
 				'type'       => (string) $row['type'],
 				'placements' => $placements,
 				'hash'       => (string) $row['file_hash'],
+				'err'        => self::error_hash( (string) $row['error_message'], (int) $row['error_line'] ),
 			);
 		}
 
