@@ -49,6 +49,9 @@ final class Review {
 		if ( 'php' === $type && in_array( '@root', $hooks, true ) ) {
 			$reasons[] = 'root_earlier';
 		}
+		if ( Conditions::missing_count( (array) ( $row['conditions'] ?? array() ) )[0] > 0 ) {
+			$reasons[] = 'pages_missing';
+		}
 		return $reasons;
 	}
 
@@ -87,6 +90,9 @@ final class Review {
 		$id    = (int) $row['id'];
 		$notes = self::all();
 		$keep  = null !== Rest::refused_output_hook( (string) $row['type'], array_values( (array) $row['placements'] ) ) ? array( 'output_hook' ) : array();
+		if ( Conditions::missing_count( (array) ( $row['conditions'] ?? array() ) )[0] > 0 ) {
+			$keep[] = 'pages_missing';
+		}
 		if ( ( $notes[ $id ] ?? array() ) === $keep ) {
 			return;
 		}

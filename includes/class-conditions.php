@@ -17,6 +17,16 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class Conditions {
 
 	/**
+	 * No conditions: runs wherever its placements run.
+	 */
+	const DEFAULTS = array(
+		'where' => 'any',
+		'who'   => 'any',
+		'pages' => null,
+		'urls'  => null,
+	);
+
+	/**
 	 * Most pages, URL rules, and characters in one rule.
 	 */
 	const MAX_PAGES       = 100;
@@ -63,6 +73,171 @@ final class Conditions {
 	 * @var array<string,?string>
 	 */
 	private static $paths = array();
+
+	/**
+	 * Check and normalize submitted conditions. Keys sent replace the stored ones; keys left out keep them.
+	 *
+	 * Page ids already stored are kept exactly as sent, with no lookup, so a page deleted since it was chosen never
+	 * blocks a save. Only new ids must be an existing, non-trashed item of a viewable post type.
+	 *
+	 * @param array<string,mixed> $raw    Submitted conditions (partial or full).
+	 * @param array<string,mixed> $stored Current conditions (DEFAULTS when creating; the source's when copying).
+	 * @return array<string,mixed>|\WP_Error
+	 */
+	public static function normalize( array $raw, array $stored ) {
+		$c = array_merge( self::DEFAULTS, array_intersect_key( $stored, self::DEFAULTS ), array_intersect_key( $raw, self::DEFAULTS ) );
+
+		if ( ! in_array( $c['where'], array( 'any', 'front', 'admin' ), true ) ) {
+			return self::bad( __( 'Where must be Everywhere, Front end only or Admin only.', 'hooksmith' ) );
+		}
+		if ( ! in_array( $c['who'], array( 'any', 'in', 'out' ), true ) ) {
+			return self::bad( __( 'Who must be Everyone, Logged in or Logged out.', 'hooksmith' ) );
+		}
+
+		if ( null !== $c['pages'] ) {
+			$pages = self::normalize_pages( $c['pages'], self::page_ids( $stored ) );
+			if ( is_wp_error( $pages ) ) {
+				return $pages;
+			}
+			$c['pages'] = $pages;
+		}
+
+		if ( null !== $c['urls'] ) {
+			if ( ! is_array( $c['urls'] ) || ! array_is_list( $c['urls'] ) ) {
+				return self::bad( __( 'Specific URLs must be a list of rules.', 'hooksmith' ) );
+			}
+			if ( ! $c['urls'] ) {
+				return self::bad( __( 'Add at least one URL rule, or remove the Specific URLs condition.', 'hooksmith' ) );
+			}
+			if ( count( $c['urls'] ) > self::MAX_RULES ) {
+				return self::bad( __( 'At most 50 URL rules.', 'hooksmith' ) );
+			}
+			$rules = array();
+			foreach ( $c['urls'] as $input ) {
+				if ( ! is_string( $input ) ) {
+					return self::bad( __( 'Specific URLs must be a list of rules.', 'hooksmith' ) );
+				}
+				$rule = self::normalize_rule( $input );
+				if ( is_wp_error( $rule ) ) {
+					return $rule;
+				}
+				$rules[] = $rule;
+			}
+			$c['urls'] = array_values( array_unique( $rules ) );
+		}
+
+		return array(
+			'where' => $c['where'],
+			'who'   => $c['who'],
+			'pages' => $c['pages'],
+			'urls'  => $c['urls'],
+		);
+	}
+
+	/**
+	 * A condition its placements can never satisfy: Who before WordPress identifies the visitor, Specific pages
+	 * before WordPress knows the page, or Specific pages with Admin only. The first clash found.
+	 *
+	 * @param array<string,mixed>                         $conditions Normalized conditions.
+	 * @param array<int,array<string,mixed>>              $placements Normalized placements.
+	 */
+	public static function placement_clash( array $conditions, array $placements ): ?\WP_Error {
+		$pages = null !== ( $conditions['pages'] ?? null );
+		if ( $pages && 'admin' === ( $conditions['where'] ?? 'any' ) ) {
+			return self::clash( __( "Specific pages can't be used with Admin only: no page is viewed in the admin.", 'hooksmith' ) );
+		}
+		foreach ( $placements as $placement ) {
+			$hook = (string) ( $placement['hook'] ?? '' );
+			if ( 'any' !== ( $conditions['who'] ?? 'any' ) && in_array( $hook, self::WHO_EARLY_HOOKS, true ) ) {
+				return self::clash(
+					sprintf(
+						/* translators: %s: placement name. */
+						__( "Logged in / Logged out can't be used with %s: WordPress hasn't identified the visitor yet. Use Init or a later placement.", 'hooksmith' ),
+						self::placement_label( $hook )
+					)
+				);
+			}
+			if ( $pages && self::is_early( $hook ) ) {
+				return self::clash(
+					sprintf(
+						/* translators: %s: placement name. */
+						__( "Specific pages can't be used with %s: WordPress doesn't know the page yet. Use a later placement such as Frontend head.", 'hooksmith' ),
+						self::placement_label( $hook )
+					)
+				);
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * A placement's name in messages: the editor's label for the early presets, else the hook name.
+	 *
+	 * @param string $hook Hook or @root.
+	 */
+	public static function placement_label( string $hook ): string {
+		$labels = array(
+			'@root'             => __( 'Root', 'hooksmith' ),
+			'plugins_loaded'    => __( 'Plugins loaded', 'hooksmith' ),
+			'after_setup_theme' => __( 'After setup theme', 'hooksmith' ),
+			'init'              => __( 'Init', 'hooksmith' ),
+		);
+		return $labels[ $hook ] ?? $hook;
+	}
+
+	/**
+	 * Whether a snippet has any condition.
+	 *
+	 * @param array<string,mixed> $conditions Conditions.
+	 */
+	public static function has_any( array $conditions ): bool {
+		return array_merge( self::DEFAULTS, array_intersect_key( $conditions, self::DEFAULTS ) ) !== self::DEFAULTS;
+	}
+
+	/**
+	 * Pages not found on this site after an import, and all pages: [missing, total].
+	 *
+	 * @param array<string,mixed> $conditions Conditions.
+	 * @return array{0:int,1:int}
+	 */
+	public static function missing_count( array $conditions ): array {
+		$pages = is_array( $conditions['pages'] ?? null ) ? $conditions['pages'] : array();
+		$gone  = 0;
+		foreach ( $pages as $page ) {
+			if ( isset( $page['missing'] ) ) {
+				++$gone;
+			}
+		}
+		return array( $gone, count( $pages ) );
+	}
+
+	/**
+	 * Titles of the chosen pages for the editor, "(deleted page)" for one deleted or trashed since.
+	 *
+	 * @param array<string,mixed> $conditions Conditions.
+	 * @return array<int,string>
+	 */
+	public static function page_labels( array $conditions ): array {
+		$labels = array();
+		foreach ( self::page_ids( $conditions ) as $id ) {
+			$post          = get_post( $id );
+			$labels[ $id ] = $post && 'trash' !== $post->post_status
+				? ( '' === $post->post_title ? '#' . $id : $post->post_title )
+				: __( '(deleted page)', 'hooksmith' );
+		}
+		return $labels;
+	}
+
+	/**
+	 * Stored JSON as conditions; anything unreadable is "no conditions".
+	 *
+	 * @param string $json Column value.
+	 * @return array<string,mixed>
+	 */
+	public static function from_db( string $json ): array {
+		$c = json_decode( $json, true );
+		return is_array( $c ) ? array_merge( self::DEFAULTS, array_intersect_key( $c, self::DEFAULTS ) ) : self::DEFAULTS;
+	}
 
 	/**
 	 * Forget cached request paths.
@@ -304,6 +479,111 @@ final class Conditions {
 			$path = '' === $path ? '/' : $path;
 		}
 		return mb_strtolower( $path );
+	}
+
+	/**
+	 * Check a submitted page list.
+	 *
+	 * @param mixed     $pages  Submitted list.
+	 * @param int[]     $stored Page ids already stored on the snippet.
+	 * @return array<int,array<string,mixed>>|\WP_Error
+	 */
+	private static function normalize_pages( $pages, array $stored ) {
+		if ( ! is_array( $pages ) || ! array_is_list( $pages ) ) {
+			return self::bad( __( 'Specific pages must be a list of pages.', 'hooksmith' ) );
+		}
+		if ( ! $pages ) {
+			return self::bad( __( 'Choose at least one page, or remove the Specific pages condition.', 'hooksmith' ) );
+		}
+		if ( count( $pages ) > self::MAX_PAGES ) {
+			return self::bad( __( 'At most 100 pages.', 'hooksmith' ) );
+		}
+		$out  = array();
+		$seen = array();
+		foreach ( $pages as $page ) {
+			if ( is_array( $page ) && isset( $page['id'] ) && is_int( $page['id'] ) && $page['id'] > 0 ) {
+				$id = $page['id'];
+				if ( ! in_array( $id, $stored, true ) && ! self::viewable( $id ) ) {
+					/* translators: %d: page id. */
+					return self::bad( sprintf( __( "Page %d doesn't exist or can't be viewed.", 'hooksmith' ), $id ) );
+				}
+				if ( ! isset( $seen[ $id ] ) ) {
+					$seen[ $id ] = true;
+					$out[]       = array( 'id' => $id );
+				}
+			} elseif ( is_array( $page ) && isset( $page['missing'] ) && is_array( $page['missing'] ) && is_string( $page['missing']['type'] ?? null ) && is_string( $page['missing']['path'] ?? null ) ) {
+				$out[] = array(
+					'missing' => array(
+						'type' => $page['missing']['type'],
+						'path' => $page['missing']['path'],
+					),
+				);
+			} else {
+				return self::bad( __( 'Specific pages must be a list of pages.', 'hooksmith' ) );
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Ids of the chosen pages (not the missing ones).
+	 *
+	 * @param array<string,mixed> $conditions Conditions.
+	 * @return int[]
+	 */
+	private static function page_ids( array $conditions ): array {
+		$ids = array();
+		foreach ( is_array( $conditions['pages'] ?? null ) ? $conditions['pages'] : array() as $page ) {
+			if ( is_array( $page ) && isset( $page['id'] ) ) {
+				$ids[] = (int) $page['id'];
+			}
+		}
+		return $ids;
+	}
+
+	/**
+	 * Whether an id is an existing, non-trashed item of a viewable post type.
+	 *
+	 * @param int $id Post id.
+	 */
+	private static function viewable( int $id ): bool {
+		$post = get_post( $id );
+		return $post && 'trash' !== $post->post_status && is_post_type_viewable( $post->post_type );
+	}
+
+	/**
+	 * Whether a placement runs before WordPress knows the page being viewed.
+	 *
+	 * @param string $hook Hook or @root.
+	 */
+	private static function is_early( string $hook ): bool {
+		if ( in_array( $hook, self::EARLY_HOOKS, true ) ) {
+			return true;
+		}
+		foreach ( self::EARLY_PREFIXES as $prefix ) {
+			if ( 0 === strpos( $hook, $prefix ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Invalid-condition error.
+	 *
+	 * @param string $message Message.
+	 */
+	private static function bad( string $message ): \WP_Error {
+		return new \WP_Error( 'hksm_bad_condition', $message, array( 'status' => 400 ) );
+	}
+
+	/**
+	 * Condition-and-placement clash error.
+	 *
+	 * @param string $message Message.
+	 */
+	private static function clash( string $message ): \WP_Error {
+		return new \WP_Error( 'hksm_condition_placement', $message, array( 'status' => 400 ) );
 	}
 
 	/**

@@ -18,12 +18,12 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 final class Store {
 
-	const DB_VERSION = '3';
+	const DB_VERSION = '4';
 
 	/**
 	 * Columns of a snippet without its code, for lists and search.
 	 */
-	private const LIST_COLUMNS = 'id, title, description, type, placements, enabled, file_hash, error_message, error_line, error_at, created_at, updated_at, folder_id, tags';
+	private const LIST_COLUMNS = 'id, title, description, type, placements, enabled, file_hash, error_message, error_line, error_at, created_at, updated_at, folder_id, tags, conditions';
 
 	/**
 	 * Columns insert() and update() accept, with their wpdb formats.
@@ -43,6 +43,7 @@ final class Store {
 		'error_at'      => '%s',
 		'folder_id'     => '%d',
 		'tags'          => '%s',
+		'conditions'    => '%s',
 	);
 
 	/**
@@ -80,6 +81,7 @@ final class Store {
   updated_at datetime NOT NULL,
   folder_id bigint(20) unsigned NOT NULL DEFAULT 0,
   tags text NOT NULL,
+  conditions longtext NOT NULL,
   PRIMARY KEY  (id),
   KEY enabled (enabled),
   KEY folder_id (folder_id)
@@ -110,6 +112,7 @@ final class Store {
 				'error_message' => '',
 				'folder_id'     => 0,
 				'tags'          => array(),
+				'conditions'    => Conditions::DEFAULTS,
 			),
 			$data
 		);
@@ -524,6 +527,8 @@ final class Store {
 		foreach ( array_intersect_key( $data, self::FIELDS ) as $key => $value ) {
 			if ( 'placements' === $key ) {
 				$value = wp_json_encode( array_values( (array) $value ) );
+			} elseif ( 'conditions' === $key ) {
+				$value = wp_json_encode( $value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
 			} elseif ( 'tags' === $key ) {
 				$value = wp_json_encode( array_values( (array) $value ), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
 			} elseif ( 'folder_id' === $key ) {
@@ -551,6 +556,7 @@ final class Store {
 		$row['folder_id']  = (int) ( $row['folder_id'] ?? 0 );
 		$tags              = json_decode( (string) ( $row['tags'] ?? '' ), true );
 		$row['tags']       = is_array( $tags ) ? array_values( array_filter( $tags, 'is_string' ) ) : array();
+		$row['conditions'] = Conditions::from_db( (string) ( $row['conditions'] ?? '' ) );
 		return $row;
 	}
 }

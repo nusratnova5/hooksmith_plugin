@@ -488,6 +488,28 @@ class Test_Lifecycle extends HKSM_TestCase {
 		$this->assertSame( '', $this->notices() );
 	}
 
+	public function test_C03_upgrade_from_v3_adds_conditions() {
+		global $wpdb;
+		$table = Store::table();
+		$id    = $this->make_snippet( array( 'title' => 'Before conditions' ) );
+		try {
+			$wpdb->query( $wpdb->prepare( 'ALTER TABLE %i DROP COLUMN conditions', $table ) );
+			update_option( 'hksm_db_version', '3' );
+
+			\Hooksmith\maybe_upgrade();
+
+			$this->assertSame( Store::DB_VERSION, get_option( 'hksm_db_version' ) );
+			$this->assertSame( '4', Store::DB_VERSION );
+			$columns = $wpdb->get_col( $wpdb->prepare( 'DESCRIBE %i', $table ) );
+			$this->assertContains( 'conditions', $columns );
+			$row = Store::get( $id );
+			$this->assertSame( 'Before conditions', $row['title'] );
+			$this->assertSame( \Hooksmith\Conditions::DEFAULTS, $row['conditions'] );
+		} finally {
+			\Hooksmith\setup_site();
+		}
+	}
+
 	public function test_upgrade_from_v1_adds_columns() {
 		global $wpdb;
 		$table = Store::table();

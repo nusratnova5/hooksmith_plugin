@@ -419,8 +419,11 @@ final class Rest {
 				'placements'  => $source['placements'],
 				'folder_id'   => Folders::exists( (int) $source['folder_id'] ) ? (int) $source['folder_id'] : 0,
 				'tags'        => $source['tags'],
+				'conditions'  => $source['conditions'],
 				'enabled'     => false,
-			)
+			),
+			true,
+			$source['conditions']
 		);
 		return is_wp_error( $row ) ? $row : new \WP_REST_Response( self::prepare( $row, true ), 201 );
 	}
@@ -516,10 +519,12 @@ final class Rest {
 			'updated_at'  => (string) $row['updated_at'],
 			'folder_id'   => (int) $row['folder_id'],
 			'tags'        => array_values( (array) $row['tags'] ),
+			'conditions'  => $row['conditions'],
 			'review'      => self::review( $row ),
 		);
 		if ( $with_code ) {
-			$out['code'] = (string) $row['code'];
+			$out['code']        = (string) $row['code'];
+			$out['page_labels'] = Conditions::page_labels( $row['conditions'] );
 		}
 		if ( isset( $row['notices'] ) ) {
 			$out['notices'] = array_values( (array) $row['notices'] );
@@ -554,10 +559,12 @@ final class Rest {
 	 * @param array<string,mixed>      $params   Validated request params.
 	 * @param bool                     $rebuild  Rebuild the manifest. Only callers that don't change an existing
 	 *                                           snippet's code pass false, and rebuild once themselves.
+	 * @param array<string,mixed>|null $stored_conditions Conditions to treat as already stored when creating: a
+	 *                                           copy keeps its source's pages without a lookup.
 	 * @return array<string,mixed>|\WP_Error Saved row.
 	 */
-	public static function save( ?array $existing, array $params, bool $rebuild = true ) {
-		$fields = array( 'title', 'description', 'type', 'code', 'placements', 'enabled', 'folder_id', 'tags' );
+	public static function save( ?array $existing, array $params, bool $rebuild = true, ?array $stored_conditions = null ) {
+		$fields = array( 'title', 'description', 'type', 'code', 'placements', 'enabled', 'folder_id', 'tags', 'conditions' );
 		$base   = $existing ? array_intersect_key( $existing, array_flip( $fields ) ) : array(
 			'title'       => '',
 			'description' => '',
@@ -567,6 +574,7 @@ final class Rest {
 			'enabled'     => true,
 			'folder_id'   => 0,
 			'tags'        => array(),
+			'conditions'  => Conditions::DEFAULTS,
 		);
 		$data   = array_merge( $base, array_intersect_key( $params, array_flip( $fields ) ) );
 
@@ -615,6 +623,26 @@ final class Rest {
 			list( $data['placements'], $merged ) = self::merge_placements( $data['placements'] );
 			if ( $merged ) {
 				$notices[] = 'placements_merged';
+			}
+		}
+
+		// Conditions: normalized when sent; checked against the placements only when creating or when either
+		// actually changes, so title-only, switch-off and bulk saves never run these checks.
+		$stored = $existing ? $existing['conditions'] : ( $stored_conditions ?? Conditions::DEFAULTS );
+		if ( array_key_exists( 'conditions', $params ) ) {
+			$conditions = Conditions::normalize( (array) $params['conditions'], $stored );
+			if ( is_wp_error( $conditions ) ) {
+				return $conditions;
+			}
+			$data['conditions'] = $conditions;
+		} else {
+			$data['conditions'] = $stored;
+		}
+		$moved = $existing && self::normalize_placements( (array) $existing['placements'] ) !== $data['placements'];
+		if ( ! $existing || $existing['conditions'] !== $data['conditions'] || $moved ) {
+			$clash = Conditions::placement_clash( $data['conditions'], $data['placements'] );
+			if ( null !== $clash ) {
+				return $clash;
 			}
 		}
 
@@ -711,7 +739,7 @@ final class Rest {
 		if ( ( $row['enabled'] || '' === $row['error_message'] ) && in_array( $id, Store::disabled_ids(), true ) ) {
 			Store::set_disabled_ids( array_diff( Store::disabled_ids(), array( $id ) ) );
 		}
-		if ( array_intersect_key( $params, array_flip( array( 'code', 'type', 'placements' ) ) ) ) {
+		if ( array_intersect_key( $params, array_flip( array( 'code', 'type', 'placements', 'conditions' ) ) ) ) {
 			Review::after_save( $row );
 		}
 		// History is secondary: a version that can't be kept only adds a warning, never fails the save.
@@ -886,6 +914,7 @@ final class Rest {
 				'items'    => array( 'type' => 'string' ),
 			),
 			'clear_error' => array( 'type' => 'boolean' ),
+			'conditions'  => array( 'type' => 'object' ),
 		);
 	}
 
@@ -946,7 +975,7 @@ final class Rest {
 		if ( ! is_array( $item ) || ( $item && wp_is_numeric_array( $item ) ) ) {
 			return new \WP_Error( 'hksm_bad_item', __( 'This entry is not a snippet.', 'hooksmith' ), array( 'status' => 400 ) );
 		}
-		$fields     = array( 'title', 'description', 'type', 'code', 'placements', 'tags' );
+		$fields     = array( 'title', 'description', 'type', 'code', 'placements', 'tags', 'conditions' );
 		$properties = array();
 		foreach ( array_intersect_key( self::snippet_args(), array_flip( $fields ) ) as $key => $arg ) {
 			$properties[ $key ] = array_diff_key( $arg, array_flip( array( 'validate_callback', 'sanitize_callback' ) ) );
@@ -1017,7 +1046,7 @@ final class Rest {
 	 */
 	private static function params( \WP_REST_Request $request ): array {
 		$params = array();
-		foreach ( array( 'title', 'description', 'type', 'code', 'placements', 'enabled', 'folder_id', 'tags', 'clear_error' ) as $key ) {
+		foreach ( array( 'title', 'description', 'type', 'code', 'placements', 'enabled', 'folder_id', 'tags', 'clear_error', 'conditions' ) as $key ) {
 			if ( $request->has_param( $key ) ) {
 				$params[ $key ] = $request->get_param( $key );
 			}

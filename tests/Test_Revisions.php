@@ -602,7 +602,7 @@ class Test_Revisions extends HKSM_TestCase {
 
 		\Hooksmith\maybe_upgrade();
 
-		$this->assertSame( '3', get_option( 'hksm_db_version' ) );
+		$this->assertSame( Store::DB_VERSION, get_option( 'hksm_db_version' ) );
 		$this->assertTrue( $this->has_table( Revisions::table() ) );
 		foreach ( array( $a, $b ) as $i => $id ) {
 			$row = Store::get( $id );
