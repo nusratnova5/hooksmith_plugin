@@ -1,0 +1,24 @@
+{
+	"hooks": [
+		"muplugins_loaded",
+		"plugins_loaded",
+		"setup_theme",
+		"after_setup_theme",
+		"set_current_user",
+		"init",
+		"widgets_init",
+		"wp_loaded",
+		"parse_request",
+		"send_headers",
+		"wp",
+		"template_redirect",
+		"pre_get_posts",
+		"admin_init",
+		"admin_menu",
+		"current_screen",
+		"login_init",
+		"rest_api_init",
+		"shutdown"
+	],
+	"prefixes": [ "wp_ajax_", "admin_post_", "rest_" ]
+}

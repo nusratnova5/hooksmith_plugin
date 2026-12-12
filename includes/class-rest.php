@@ -16,6 +16,37 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 final class Rest {
 
+	/**
+	 * Hooks that run before the page starts printing: CSS, JS and HTML placed there would break redirects, REST,
+	 * Ajax and login. Mirrored in src/utils.js for the editor's inline warning; this list is the authority.
+	 */
+	const NON_OUTPUT_HOOKS = array(
+		'muplugins_loaded',
+		'plugins_loaded',
+		'setup_theme',
+		'after_setup_theme',
+		'set_current_user',
+		'init',
+		'widgets_init',
+		'wp_loaded',
+		'parse_request',
+		'send_headers',
+		'wp',
+		'template_redirect',
+		'pre_get_posts',
+		'admin_init',
+		'admin_menu',
+		'current_screen',
+		'login_init',
+		'rest_api_init',
+		'shutdown',
+	);
+
+	/**
+	 * Hook name prefixes refused for CSS, JS and HTML, as NON_OUTPUT_HOOKS.
+	 */
+	const NON_OUTPUT_PREFIXES = array( 'wp_ajax_', 'admin_post_', 'rest_' );
+
 	const NS = 'hooksmith/v1';
 
 	/**
@@ -387,6 +418,9 @@ final class Rest {
 		if ( $with_code ) {
 			$out['code'] = (string) $row['code'];
 		}
+		if ( isset( $row['notices'] ) ) {
+			$out['notices'] = array_values( (array) $row['notices'] );
+		}
 		return $out;
 	}
 
@@ -440,9 +474,45 @@ final class Rest {
 		}
 		$data['placements'] = self::normalize_placements( (array) $data['placements'] );
 
-		$valid = self::check_placements( $data['type'], $data['placements'], $existing ? (int) $existing['id'] : 0, (bool) $data['enabled'] );
+		$notices = array();
+		if ( ! $existing || array_key_exists( 'placements', $params ) ) {
+			list( $data['placements'], $merged ) = self::merge_placements( $data['placements'] );
+			if ( $merged ) {
+				$notices[] = 'placements_merged';
+			}
+		}
+
+		// Saves that leave the snippet off, or change only its title, description, folder or tags, are never
+		// refused by the output-hook and shortcode rules, so turning a snippet off always works.
+		$will_be_on = (bool) $data['enabled'];
+		$turning_on = $will_be_on && ( ! $existing || ! $existing['enabled'] );
+		$sets_code  = (bool) array_intersect_key( $params, array_flip( array( 'code', 'type', 'placements' ) ) );
+
+		$valid = self::check_placements(
+			$data['type'],
+			$data['placements'],
+			$existing ? (int) $existing['id'] : 0,
+			$will_be_on,
+			$will_be_on && ( $turning_on || array_key_exists( 'placements', $params ) )
+		);
 		if ( is_wp_error( $valid ) ) {
 			return $valid;
+		}
+
+		if ( ! $existing || ( $will_be_on && ( $sets_code || $turning_on ) ) ) {
+			$refused = self::refused_output_hook( (string) $data['type'], $data['placements'] );
+			if ( null !== $refused ) {
+				return new \WP_Error(
+					'hksm_output_hook',
+					sprintf(
+						/* translators: 1: snippet type (CSS, JS or HTML), 2: hook name. */
+						__( '%1$s can\'t run on "%2$s": it would print before the page starts and break redirects, REST and login. Choose a page hook such as Frontend head.', 'hooksmith' ),
+						strtoupper( (string) $data['type'] ),
+						$refused
+					),
+					array( 'status' => 400 )
+				);
+			}
 		}
 
 		if ( ! empty( $params['enabled'] ) || ! empty( $params['clear_error'] ) ) {
@@ -499,10 +569,64 @@ final class Rest {
 			}
 		}
 		$row = Store::get( $id );
-		if ( $row && ( $row['enabled'] || '' === $row['error_message'] ) && in_array( $id, Store::disabled_ids(), true ) ) {
+		if ( ! $row ) {
+			return self::not_found();
+		}
+		if ( ( $row['enabled'] || '' === $row['error_message'] ) && in_array( $id, Store::disabled_ids(), true ) ) {
 			Store::set_disabled_ids( array_diff( Store::disabled_ids(), array( $id ) ) );
 		}
-		return $row ? $row : self::not_found();
+		$row['notices'] = $notices;
+		return $row;
+	}
+
+	/**
+	 * First placement a CSS, JS or HTML snippet may not print on, or null. PHP may echo anywhere.
+	 *
+	 * @param string                                                     $type       Snippet type.
+	 * @param array<int,array{hook:string,priority:int,shortcode:string}> $placements Placements.
+	 */
+	public static function refused_output_hook( string $type, array $placements ): ?string {
+		if ( 'php' === $type ) {
+			return null;
+		}
+		foreach ( $placements as $placement ) {
+			$hook = (string) ( $placement['hook'] ?? '' );
+			if ( '@root' === $hook || in_array( $hook, self::NON_OUTPUT_HOOKS, true ) ) {
+				return $hook;
+			}
+			foreach ( self::NON_OUTPUT_PREFIXES as $prefix ) {
+				if ( str_starts_with( $hook, $prefix ) ) {
+					return $hook;
+				}
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Drop placements that would run the snippet twice for one event, keeping the first in list order: the same
+	 * hook and priority, the same shortcode name, or a second Root placement.
+	 *
+	 * @param array<int,array{hook:string,priority:int,shortcode:string}> $placements Normalized placements.
+	 * @return array{0:array<int,array{hook:string,priority:int,shortcode:string}>,1:bool} Merged list, whether anything merged.
+	 */
+	public static function merge_placements( array $placements ): array {
+		$seen = array();
+		$out  = array();
+		foreach ( $placements as $placement ) {
+			if ( '@root' === $placement['hook'] ) {
+				$key = '@root';
+			} elseif ( '@shortcode' === $placement['hook'] ) {
+				$key = '@shortcode ' . $placement['shortcode'];
+			} else {
+				$key = $placement['hook'] . ' ' . $placement['priority'];
+			}
+			if ( ! isset( $seen[ $key ] ) ) {
+				$seen[ $key ] = true;
+				$out[]        = $placement;
+			}
+		}
+		return array( $out, count( $out ) !== count( $placements ) );
 	}
 
 	/**
@@ -728,9 +852,11 @@ final class Rest {
 	 * @param array<int,array{hook:string,priority:int,shortcode:string}> $placements Placements.
 	 * @param int                                                        $id         Snippet id (0 when creating).
 	 * @param bool                                                       $enabled    Whether the snippet will be enabled.
+	 * @param bool                                                       $registered Also refuse names WordPress, the theme or
+	 *                                                                               another plugin registered.
 	 * @return true|\WP_Error
 	 */
-	private static function check_placements( string $type, array $placements, int $id, bool $enabled ) {
+	private static function check_placements( string $type, array $placements, int $id, bool $enabled, bool $registered ) {
 		$mine = array();
 		foreach ( $placements as $placement ) {
 			$hook = $placement['hook'];
@@ -766,6 +892,21 @@ final class Rest {
 							$placement['shortcode'],
 							$row['title']
 						),
+						array( 'status' => 400 )
+					);
+				}
+			}
+		}
+
+		// Snippets never run on Hooksmith's own REST routes, so here only WordPress, the theme and other plugins
+		// have registered shortcodes.
+		if ( $registered ) {
+			foreach ( $mine as $name ) {
+				if ( shortcode_exists( $name ) ) {
+					return new \WP_Error(
+						'hksm_shortcode_exists',
+						/* translators: %s: shortcode name. */
+						sprintf( __( '[%s] is already registered by WordPress, the theme or another plugin. Choose another name.', 'hooksmith' ), $name ),
 						array( 'status' => 400 )
 					);
 				}
