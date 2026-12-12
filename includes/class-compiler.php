@@ -46,7 +46,7 @@ final class Compiler {
 	 *
 	 * @var bool|null
 	 */
-	private static $tokenizer = null;
+	private static $tokenizer = null; // @phpstan-ignore property.unusedType (Written by tests through reflection.)
 
 	/**
 	 * Storage dir per blog id.

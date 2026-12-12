@@ -29,7 +29,7 @@ final class Runner {
 	/**
 	 * Snippet being called right now.
 	 *
-	 * @var array{id:int,path:string}|null
+	 * @var array{id:int,path:string,shortcode:bool}|null
 	 */
 	private static $current = null;
 
@@ -231,8 +231,9 @@ final class Runner {
 	private static function load( int $id, string $path, string $hash ) {
 		$previous      = self::$current;
 		self::$current = array(
-			'id'   => $id,
-			'path' => $path,
+			'id'        => $id,
+			'path'      => $path,
+			'shortcode' => false,
 		);
 		try {
 			if ( ! is_file( $path ) || hash_file( 'sha256', $path ) !== $hash ) {
@@ -280,7 +281,7 @@ final class Runner {
 		$handler = static function ( int $errno, string $errstr, string $errfile = '', int $errline = 0 ) use ( $id, $path, &$active, &$before ): bool {
 			try {
 				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting, WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Read only: respects @ and the site's setting.
-				if ( $active && ( error_reporting() & $errno ) && ! isset( self::$warned[ $id ] ) ) {
+				if ( $active && ( error_reporting() & $errno ) && ! isset( self::$warned[ $id ] ) ) { // @phpstan-ignore booleanAnd.leftAlwaysTrue ($active is cleared by reference when the call ends.)
 					$line = self::warning_line( $path, $errno, $errfile, $errline );
 					if ( null !== $line ) {
 						self::warn( $id, self::label( $errno ) . ': ' . $errstr, $line );
@@ -288,7 +289,7 @@ final class Runner {
 				}
 			} catch ( \Throwable $e ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Recording must never break the page.
 			}
-			return is_callable( $before ) ? (bool) call_user_func( $before, $errno, $errstr, $errfile, $errline ) : false;
+			return is_callable( $before ) ? (bool) call_user_func( $before, $errno, $errstr, $errfile, $errline ) : false; // @phpstan-ignore function.impossibleType ($before is set by reference after the closure exists.)
 		};
 		$before  = set_error_handler( $handler, self::WARNINGS ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Records, never swallows.
 

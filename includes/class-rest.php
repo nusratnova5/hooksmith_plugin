@@ -682,7 +682,7 @@ final class Rest {
 			return null;
 		}
 		foreach ( $placements as $placement ) {
-			$hook = (string) ( $placement['hook'] ?? '' );
+			$hook = $placement['hook'];
 			if ( '@root' === $hook || in_array( $hook, self::NON_OUTPUT_HOOKS, true ) ) {
 				return $hook;
 			}
