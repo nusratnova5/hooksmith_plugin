@@ -516,6 +516,28 @@ class Test_Runner extends HKSM_TestCase {
 		unset( $GLOBALS['hksm_k4'] );
 	}
 
+	public function test_N16_passes_errors_on_unchanged() {
+		$seen = array();
+		set_error_handler( // A site handler that returns nothing, so PHP treats every error as handled.
+			static function ( $errno ) use ( &$seen ) {
+				$seen[] = $errno;
+			}
+		);
+		try {
+			$this->make_snippet( array( 'code' => "\$GLOBALS['hksm_n16'] = set_error_handler( 'is_null' );\nrestore_error_handler();", 'placements' => $this->on( 'hksm_n16' ) ) );
+			Runner::run( Store::manifest() );
+			do_action( 'hksm_n16' );
+			$hooksmith = $GLOBALS['hksm_n16'];
+			$this->assertInstanceOf( Closure::class, $hooksmith );
+			$this->assertNull( $hooksmith( E_WARNING, 'w', __FILE__, 1 ) );
+			$this->assertNull( $hooksmith( E_USER_ERROR, 'e', __FILE__, 1 ) );
+			$this->assertSame( array( E_WARNING, E_USER_ERROR ), $seen );
+		} finally {
+			restore_error_handler();
+			unset( $GLOBALS['hksm_n16'] );
+		}
+	}
+
 	public function test_V05_restore_without_tokenizer_keeps_snippet_on() {
 		$id = $this->make_snippet( array( 'code' => 'echo "ran";', 'placements' => $this->on( 'hksm_tv5' ) ) );
 		unlink( $this->snippet_path( $id ) );

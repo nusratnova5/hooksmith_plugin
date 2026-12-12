@@ -488,9 +488,11 @@ final class Rest {
 		if ( ! $existing || array_key_exists( 'code', $params ) ) {
 			$unwrapped = self::strip_wrapper( (string) $data['type'], (string) $data['code'] );
 			if ( is_wp_error( $unwrapped ) ) {
-				return $unwrapped;
-			}
-			if ( $unwrapped['stripped'] ) {
+				// A stored snippet wrapped before 2c can still be saved off unchanged, so turning it off always works.
+				if ( ! $existing || $data['enabled'] || $data['code'] !== $existing['code'] ) {
+					return $unwrapped;
+				}
+			} elseif ( $unwrapped['stripped'] ) {
 				$data['code'] = $unwrapped['code'];
 				$notices[]    = 'wrapper_removed';
 			}

@@ -38,6 +38,49 @@ php tests/bin/create-test-db.php
 | `npm run build` / `npm start` | production build / watch mode |
 | `npx wp-scripts lint-js src` | ESLint for the admin app |
 
+## Changes in Phase 2c (read before upgrading)
+
+### Breaking: a PHP snippet's return value now counts
+
+Until 2c, a snippet's return value on a hook was thrown away. Now any value other than `null` replaces the filtered value.
+
+| Snippet on a filter hook ends with | Before 2c | From 2c |
+|---|---|---|
+| No `return`, `return;`, `return null;` | Value unchanged | Value unchanged |
+| `return $args[0];` | Value unchanged | Value unchanged |
+| `return false;` | Value unchanged | **Value becomes `false`.** On `the_content` or `the_title` the text disappears; on a boolean filter such as `comments_open` the answer becomes "no" |
+| `return true;` / `return 1;` / `return '';` / `return array();` | Value unchanged | **Value replaced** by that value |
+| `return $new_value;` | Value unchanged (the bug) | Value replaced (the fix) |
+
+A typical case that breaks:
+
+```php
+// Custom hook: the_content
+if ( ! is_single() ) {
+    return false;   // Meant "do nothing here". From 2c: content is blank on every other page.
+}
+return $args[0] . '<p>Thanks for reading.</p>';
+```
+
+Fix: use `return;` or `return $args[0];` instead of `return false;`. To return `null` on purpose, call `add_filter()` from a Plugins loaded snippet.
+
+On upgrade, every existing PHP snippet that returns a value at its own level and has a hook or shortcode placement gets a "Review" note (`returns_value`). The snippet keeps running with the new behaviour; saving it clears the note.
+
+### Other changes
+
+- **Shortcodes:** PHP shortcode snippets get `$atts`, `$content` and `$tag`, exactly as WordPress passes them. They can `echo` or `return` their output; echoed output comes first. An array or object return adds nothing and is recorded as a warning.
+- **Root runs first:** Hooksmith keeps itself first in each site's `active_plugins`, so Root snippets run before other plugins load. Other plugins' functions aren't available there yet: use Plugins loaded for that. Network-active plugins and mu-plugins always load earlier. `active_sitewide_plugins` is never changed.
+- **Warnings are recorded:** the first warning, notice or deprecation a snippet raises in a request is shown on the snippet, which stays on. The same warning again causes no database write. Every error still reaches any error handler installed before Hooksmith, unchanged.
+- **Save rules:**
+  - CSS, JS and HTML can't be placed on hooks that run before the page prints (`init`, `wp_loaded`, `template_redirect`, `wp_ajax_*`, `rest_*` and others; the list is `Rest::NON_OUTPUT_HOOKS`).
+  - A shortcode name that WordPress, the theme or another plugin registered is refused.
+  - Duplicate placements are merged.
+  - One pasted `<style>`/`<script>` wrapper is removed; a wrapper with attributes that would be lost is refused.
+  - Turning a snippet off is never refused by these rules.
+- **Upgrade:** compiled files move to format 2 on the first admin page load. Nothing is switched off and no code or placement is changed. Snippets that need a look get a "Review" note (option `hksm_review`).
+- **New options:** `hksm_disabled_ids` (autoloaded, the switched-off list for admin notices) and `hksm_review` (not autoloaded). Both are removed on uninstall.
+- **Requirements:** PHP 8.3+ and the tokenizer and mbstring extensions; activation stops with a message when one is missing.
+
 ## Safe Mode
 
 Safe Mode stops every snippet from running, without needing to log in. Turn it on in either of these ways:

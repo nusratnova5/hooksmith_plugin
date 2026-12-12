@@ -119,12 +119,9 @@ final class Compiler {
 			return $guard . 'return ' . var_export( $code, true ) . ";\n"; // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Exports the snippet as inert data.
 		}
 
-		if ( ! ( self::$tokenizer ?? function_exists( 'token_get_all' ) ) ) {
-			return new \WP_Error(
-				'hksm_missing_extension',
-				__( 'PHP snippets need the PHP extension tokenizer. Ask your host to enable it.', 'hooksmith' ),
-				array( 'status' => 500 )
-			);
+		$missing = self::missing_tokenizer();
+		if ( $missing ) {
+			return $missing;
 		}
 		$code = self::normalize( $code );
 		$scan = self::scan( $code );
@@ -177,13 +174,28 @@ final class Compiler {
 	}
 
 	/**
+	 * The error PHP snippets get when the tokenizer extension is missing: every check that reads PHP code returns
+	 * it instead of calling token_get_all(), which wouldn't exist.
+	 */
+	private static function missing_tokenizer(): ?\WP_Error {
+		if ( self::$tokenizer ?? function_exists( 'token_get_all' ) ) {
+			return null;
+		}
+		return new \WP_Error(
+			'hksm_missing_extension',
+			__( 'PHP snippets need the PHP extension tokenizer. Ask your host to enable it.', 'hooksmith' ),
+			array( 'status' => 500 )
+		);
+	}
+
+	/**
 	 * Whether PHP code returns a value from its own level: a return outside any function, closure or class body,
 	 * other than "return;" and "return null;". Since format 2 such a value replaces a filtered value.
 	 *
 	 * @param string $code PHP code as typed.
 	 */
 	public static function returns_value( string $code ): bool {
-		if ( ! ( self::$tokenizer ?? function_exists( 'token_get_all' ) ) ) {
+		if ( self::missing_tokenizer() ) {
 			return false;
 		}
 		$classes   = self::token_ids( array( 'T_CLASS', 'T_INTERFACE', 'T_TRAIT', 'T_ENUM' ) );
@@ -415,6 +427,10 @@ final class Compiler {
 	 * @return array{code:string,html_end:bool,guarded:bool,declared:array<int,array{kind:string,name:string,line:int,top:bool}>}|\WP_Error
 	 */
 	private static function scan( string $code ) {
+		$missing = self::missing_tokenizer();
+		if ( $missing ) {
+			return $missing;
+		}
 		$tokens    = token_get_all( '<?php ' . $code );
 		$prefixes  = self::token_ids( array( 'T_ABSTRACT', 'T_FINAL', 'T_READONLY', 'T_ATTRIBUTE' ) );
 		$classes   = self::token_ids( array( 'T_CLASS', 'T_INTERFACE', 'T_TRAIT', 'T_ENUM' ) );

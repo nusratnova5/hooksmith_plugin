@@ -241,6 +241,46 @@ class Test_Rules extends HKSM_TestCase {
 		$this->assertSame( 'hksm_output_hook', $this->editor_save( $id, true )->get_data()['code'] );
 	}
 
+	public function test_V04b_save_without_tokenizer_is_clean_error() {
+		$prop = new ReflectionProperty( \Hooksmith\Compiler::class, 'tokenizer' );
+		$prop->setValue( null, false );
+		try {
+			// Without the extension token_get_all() doesn't exist, so the name check must stop before calling it.
+			$names = \Hooksmith\Compiler::check_names( 'php', 'function hksm_v4b() {}' );
+			$this->assertWPError( $names );
+			$this->assertSame( 'hksm_missing_extension', $names->get_error_code() );
+			$this->assertFalse( \Hooksmith\Compiler::returns_value( 'return 1;' ) );
+			$response = $this->create(
+				array(
+					'type'       => 'php',
+					'code'       => 'function hksm_v4b() {}',
+					'placements' => array( self::at( 'plugins_loaded' ) ),
+				)
+			);
+		} finally {
+			$prop->setValue( null, null );
+		}
+		$this->assertSame( 500, $response->get_status() );
+		$this->assertSame( 'hksm_missing_extension', $response->get_data()['code'] );
+	}
+
+	public function test_W16_legacy_attribute_wrapper_can_be_turned_off() {
+		$id = $this->make_snippet(
+			array(
+				'type'       => 'js',
+				'code'       => '<script async>x()</script>',
+				'placements' => array( self::at( 'wp_footer' ) ),
+			)
+		);
+		$this->assertSame( 'hksm_wrapper_attributes', $this->editor_save( $id, true )->get_data()['code'] );
+		$this->assertSame( 200, $this->editor_save( $id, false )->get_status() );
+		$this->assertFalse( Store::get( $id )['enabled'] );
+		$this->assertSame( '<script async>x()</script>', Store::get( $id )['code'] );
+		$this->assertSame( 200, $this->editor_save( $id, false )->get_status() );
+		$changed = $this->rest( 'PUT', "/snippets/$id", array( 'code' => '<script async>y()</script>' ) );
+		$this->assertSame( 'hksm_wrapper_attributes', $changed->get_data()['code'] );
+	}
+
 	public function test_D01_same_hook_priority_merged() {
 		$data = $this->create( array( 'placements' => array( self::at( 'wp_head' ), self::at( 'wp_head' ) ) ) )->get_data();
 		$this->assertCount( 1, $data['placements'] );
