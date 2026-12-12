@@ -38,6 +38,7 @@ require_once HKSM_DIR . 'includes/class-runner.php';
 require_once HKSM_DIR . 'includes/class-rest.php';
 require_once HKSM_DIR . 'includes/class-bulk.php';
 require_once HKSM_DIR . 'includes/class-transfer.php';
+require_once HKSM_DIR . 'includes/class-review.php';
 require_once HKSM_DIR . 'includes/class-admin.php';
 
 /**
@@ -51,6 +52,9 @@ function setup_site(): void {
 		update_option( 'hksm_safe_mode_key', wp_generate_password( 32, false ), false );
 	}
 	if ( get_option( 'hksm_compiler_version' ) !== Compiler::VERSION ) {
+		if ( '1' === get_option( 'hksm_compiler_version' ) ) {
+			Review::build(); // Notes on what format 2 changes for existing snippets (§7.12).
+		}
 		recompile_all();
 	}
 	Store::rebuild_manifest();

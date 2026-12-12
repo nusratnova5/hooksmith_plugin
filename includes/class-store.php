@@ -309,6 +309,9 @@ final class Store {
 		if ( $deleted && in_array( $id, self::disabled_ids(), true ) ) {
 			self::set_disabled_ids( array_diff( self::disabled_ids(), array( $id ) ) );
 		}
+		if ( $deleted ) {
+			Review::forget( $id );
+		}
 		return $deleted;
 	}
 

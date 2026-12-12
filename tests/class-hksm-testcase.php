@@ -10,13 +10,26 @@ use Hooksmith\Store;
 
 abstract class HKSM_TestCase extends WP_UnitTestCase {
 
+	/**
+	 * Shortcodes before the test: shortcodes a test's snippets register must not leak into later tests.
+	 *
+	 * @var array<string,callable>
+	 */
+	private $shortcodes = array();
+
 	public function set_up() {
 		parent::set_up();
+		$this->shortcodes = $GLOBALS['shortcode_tags'];
 		self::empty_dir( HKSM_TESTS_UPLOADS );
 		\Hooksmith\setup_site();
 		if ( class_exists( '\Hooksmith\Runner' ) ) {
 			\Hooksmith\Runner::reset();
 		}
+	}
+
+	public function tear_down() {
+		$GLOBALS['shortcode_tags'] = $this->shortcodes;
+		parent::tear_down();
 	}
 
 	protected static function empty_dir( string $dir ): void {
@@ -68,6 +81,53 @@ abstract class HKSM_TestCase extends WP_UnitTestCase {
 		Store::update( $id, array( 'file_hash' => $compiled['hash'] ) );
 		Store::rebuild_manifest();
 		return $id;
+	}
+
+	/**
+	 * A site as Phase 2a left it: compiled format '1' and the nine rows of test plan U. Returns ids by key.
+	 *
+	 * @return array<string,int>
+	 */
+	protected function make_2a_fixture(): array {
+		$at   = static fn( string $hook, int $priority = 10, string $shortcode = '' ): array => array(
+			'hook'      => $hook,
+			'priority'  => $priority,
+			'shortcode' => $shortcode,
+		);
+		$rows = array(
+			'css_init'     => array( 'css', 'body{color:red}', array( $at( 'init' ) ), true ),
+			'wrapped'      => array( 'css', '<style>a{}</style>', array( $at( 'wp_head' ) ), true ),
+			'js_twice'     => array( 'js', 'x();', array( $at( 'wp_footer' ), $at( 'wp_footer' ) ), true ),
+			'return_false' => array( 'php', "\$GLOBALS['hksm_u_ran'][] = 'return_false';\nreturn false;", array( $at( 'the_content' ) ), true ),
+			'sc_return'    => array( 'php', "\$out = 'sc-out';\nreturn \$out;", array( $at( '@shortcode', 10, 'hksm_u_sc' ) ), true ),
+			'php_init'     => array( 'php', "\$GLOBALS['hksm_u_ran'][] = 'php_init';", array( $at( 'init' ) ), true ),
+			'root'         => array( 'php', "\$GLOBALS['hksm_u_ran'][] = 'root';", array( $at( '@root' ) ), true ),
+			'gallery'      => array( 'html', '<b>g</b>', array( $at( '@shortcode', 10, 'gallery' ) ), true ),
+			'css_init_off' => array( 'css', 'body{color:blue}', array( $at( 'init' ) ), false ),
+		);
+		// Format 1 had no shortcode variables on the opening line.
+		$format2 = " if ( \\Hooksmith\\Runner::in_shortcode() ) { [ \$atts, \$content, \$tag ] = \$args + array( '', null, '' ); }";
+		$ids     = array();
+		foreach ( $rows as $key => list( $type, $code, $placements, $enabled ) ) {
+			$id      = Store::insert(
+				array(
+					'title'      => $key,
+					'type'       => $type,
+					'code'       => $code,
+					'placements' => $placements,
+					'enabled'    => $enabled,
+				)
+			);
+			$content = str_replace( $format2, '', (string) Compiler::build( $type, $code ) );
+			$hash    = hash( 'sha256', $content );
+			file_put_contents( Compiler::path( Compiler::filename( $id, $hash ) ), $content ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+			Store::update( $id, array( 'file_hash' => $hash ) );
+			$ids[ $key ] = $id;
+		}
+		Store::rebuild_manifest();
+		update_option( 'hksm_compiler_version', '1', true );
+		delete_option( 'hksm_review' );
+		return $ids;
 	}
 
 	/**

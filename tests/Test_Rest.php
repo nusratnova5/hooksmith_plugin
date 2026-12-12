@@ -263,7 +263,7 @@ class Test_Rest extends HKSM_TestCase {
 		$data = $this->request( 'GET', '/snippets' )->get_data();
 		$this->assertCount( 1, $data );
 		$this->assertArrayNotHasKey( 'code', $data[0] );
-		$this->assertSame( array( 'id', 'title', 'description', 'type', 'placements', 'enabled', 'error', 'updated_at', 'folder_id', 'tags' ), array_keys( $data[0] ) );
+		$this->assertSame( array( 'id', 'title', 'description', 'type', 'placements', 'enabled', 'error', 'updated_at', 'folder_id', 'tags', 'review' ), array_keys( $data[0] ) );
 	}
 
 	public function test_title_is_sanitized() {

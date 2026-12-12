@@ -177,6 +177,53 @@ final class Compiler {
 	}
 
 	/**
+	 * Whether PHP code returns a value from its own level: a return outside any function, closure or class body,
+	 * other than "return;" and "return null;". Since format 2 such a value replaces a filtered value.
+	 *
+	 * @param string $code PHP code as typed.
+	 */
+	public static function returns_value( string $code ): bool {
+		if ( ! ( self::$tokenizer ?? function_exists( 'token_get_all' ) ) ) {
+			return false;
+		}
+		$classes   = self::token_ids( array( 'T_CLASS', 'T_INTERFACE', 'T_TRAIT', 'T_ENUM' ) );
+		$tokens    = array_values(
+			array_filter(
+				token_get_all( "<?php\n" . $code ),
+				static fn( $token ): bool => ! is_array( $token ) || ! in_array( $token[0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT, T_OPEN_TAG, T_INLINE_HTML ), true )
+			)
+		);
+		$opens     = array(); // Per open "{": whether it opens a function or class body.
+		$nested    = 0;
+		$body_next = false;
+		$prev      = null;
+		foreach ( $tokens as $i => $token ) {
+			$id = is_array( $token ) ? $token[0] : $token;
+			if ( T_FUNCTION === $id || ( in_array( $id, $classes, true ) && T_DOUBLE_COLON !== $prev ) ) {
+				$body_next = true;
+			} elseif ( ';' === $id ) {
+				$body_next = false; // An abstract or interface method has no body.
+			} elseif ( '{' === $id || T_CURLY_OPEN === $id || T_DOLLAR_OPEN_CURLY_BRACES === $id ) {
+				$opens[]   = $body_next;
+				$nested   += $body_next ? 1 : 0;
+				$body_next = false;
+			} elseif ( '}' === $id && $opens ) {
+				$nested -= array_pop( $opens ) ? 1 : 0;
+			} elseif ( T_RETURN === $id && 0 === $nested ) {
+				$next  = $tokens[ $i + 1 ] ?? ';';
+				$after = $tokens[ $i + 2 ] ?? ';';
+				$bare  = ';' === $next || ( is_array( $next ) && T_CLOSE_TAG === $next[0] );
+				$null  = is_array( $next ) && 'null' === strtolower( ltrim( $next[1], '\\' ) ) && ( ';' === $after || ( is_array( $after ) && T_CLOSE_TAG === $after[0] ) );
+				if ( ! $bare && ! $null ) {
+					return true;
+				}
+			}
+			$prev = $id;
+		}
+		return false;
+	}
+
+	/**
 	 * Validate a snippet without keeping a file, so a new snippet is checked before it gets a database row.
 	 *
 	 * @param string $type php|css|js|html.

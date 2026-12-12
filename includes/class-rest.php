@@ -414,6 +414,7 @@ final class Rest {
 			'updated_at'  => (string) $row['updated_at'],
 			'folder_id'   => (int) $row['folder_id'],
 			'tags'        => array_values( (array) $row['tags'] ),
+			'review'      => self::review( $row ),
 		);
 		if ( $with_code ) {
 			$out['code'] = (string) $row['code'];
@@ -422,6 +423,26 @@ final class Rest {
 			$out['notices'] = array_values( (array) $row['notices'] );
 		}
 		return $out;
+	}
+
+	/**
+	 * Review notes for a row: the stored ones, plus shortcode_clash while an enabled snippet's shortcode name is
+	 * registered by WordPress, the theme or another plugin (snippets don't run on Hooksmith's own routes).
+	 *
+	 * @param array<string,mixed> $row Store row.
+	 * @return string[]
+	 */
+	private static function review( array $row ): array {
+		$review = Review::get( (int) $row['id'] );
+		if ( $row['enabled'] ) {
+			foreach ( (array) $row['placements'] as $placement ) {
+				if ( '@shortcode' === ( $placement['hook'] ?? '' ) && shortcode_exists( (string) ( $placement['shortcode'] ?? '' ) ) ) {
+					$review[] = 'shortcode_clash';
+					break;
+				}
+			}
+		}
+		return $review;
 	}
 
 	/**
@@ -585,6 +606,9 @@ final class Rest {
 		}
 		if ( ( $row['enabled'] || '' === $row['error_message'] ) && in_array( $id, Store::disabled_ids(), true ) ) {
 			Store::set_disabled_ids( array_diff( Store::disabled_ids(), array( $id ) ) );
+		}
+		if ( array_intersect_key( $params, array_flip( array( 'code', 'type', 'placements' ) ) ) ) {
+			Review::after_save( $row );
 		}
 		$row['notices'] = $notices;
 		return $row;
