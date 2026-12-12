@@ -319,6 +319,80 @@ final class Conditions {
 	}
 
 	/**
+	 * Conditions as an export file carries them: each page as its post type and path, never its id. A deleted
+	 * page stays as an empty pair, so a pages condition never disappears in an export. Null without conditions.
+	 *
+	 * @param array<string,mixed> $conditions Conditions.
+	 * @return array<string,mixed>|null
+	 */
+	public static function export( array $conditions ): ?array {
+		if ( ! self::has_any( $conditions ) ) {
+			return null;
+		}
+		$c = array_merge( self::DEFAULTS, array_intersect_key( $conditions, self::DEFAULTS ) );
+		if ( is_array( $c['pages'] ) ) {
+			$pages = array();
+			foreach ( $c['pages'] as $page ) {
+				if ( isset( $page['missing'] ) ) {
+					$pages[] = array(
+						'type' => (string) $page['missing']['type'],
+						'path' => (string) $page['missing']['path'],
+					);
+					continue;
+				}
+				$post    = get_post( (int) ( $page['id'] ?? 0 ) );
+				$pages[] = $post && 'trash' !== $post->post_status
+					? array(
+						'type' => $post->post_type,
+						'path' => (string) get_page_uri( $post ),
+					)
+					: array(
+						'type' => '',
+						'path' => '',
+					);
+			}
+			$c['pages'] = $pages;
+		}
+		return $c;
+	}
+
+	/**
+	 * Conditions from an export file, with each page looked up on this site by type and path, never by id. Not
+	 * found, an empty path or a type this site can't show → a missing entry that never matches. Entries of the
+	 * wrong shape are left for normalize() to refuse.
+	 *
+	 * @param array<string,mixed> $raw Conditions from the file.
+	 * @return array<string,mixed>
+	 */
+	public static function import( array $raw ): array {
+		if ( ! isset( $raw['pages'] ) || ! is_array( $raw['pages'] ) ) {
+			return $raw;
+		}
+		$pages = array();
+		foreach ( $raw['pages'] as $page ) {
+			if ( ! is_array( $page ) || ! is_string( $page['type'] ?? null ) || ! is_string( $page['path'] ?? null ) ) {
+				$pages[] = $page;
+				continue;
+			}
+			$type  = $page['type'];
+			$path  = $page['path'];
+			$found = '' !== $path && post_type_exists( $type ) && is_post_type_viewable( $type ) ? get_page_by_path( $path, OBJECT, $type ) : null;
+			if ( $found instanceof \WP_Post && 'trash' !== $found->post_status ) {
+				$pages[] = array( 'id' => $found->ID );
+			} else {
+				$pages[] = array(
+					'missing' => array(
+						'type' => $type,
+						'path' => $path,
+					),
+				);
+			}
+		}
+		$raw['pages'] = $pages;
+		return $raw;
+	}
+
+	/**
 	 * Forget cached request paths.
 	 */
 	public static function reset(): void {

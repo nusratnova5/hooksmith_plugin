@@ -18,7 +18,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class Transfer {
 
 	const FORMAT  = 'hooksmith-snippets';
-	const VERSION = 1;
+	const VERSION = 2;
+
+	/**
+	 * Export versions an import accepts. Version 1 files have no conditions.
+	 */
+	const READS = array( 1, 2 );
 
 	/**
 	 * Largest export, and largest import file the browser accepts: 10 MB.
@@ -107,7 +112,7 @@ final class Transfer {
 			'exported_at' => gmdate( 'Y-m-d\TH:i:s\Z' ),
 			'snippets'    => array_map(
 				static function ( array $row ) use ( $folders ): array {
-					return array(
+					$out        = array(
 						'title'       => (string) $row['title'],
 						'description' => (string) $row['description'],
 						'type'        => (string) $row['type'],
@@ -116,6 +121,11 @@ final class Transfer {
 						'folder'      => (string) ( $folders[ $row['folder_id'] ] ?? '' ),
 						'tags'        => $row['tags'],
 					);
+					$conditions = Conditions::export( (array) ( $row['conditions'] ?? array() ) );
+					if ( null !== $conditions ) {
+						$out['conditions'] = $conditions;
+					}
+					return $out;
 				},
 				$rows
 			),
@@ -138,7 +148,7 @@ final class Transfer {
 		}
 
 		$body = $request->get_json_params();
-		if ( ! is_array( $body ) || self::FORMAT !== ( $body['format'] ?? null ) || self::VERSION !== ( $body['version'] ?? null ) || ! isset( $body['snippets'] ) || ! is_array( $body['snippets'] ) || ! wp_is_numeric_array( $body['snippets'] ) ) {
+		if ( ! is_array( $body ) || self::FORMAT !== ( $body['format'] ?? null ) || ! in_array( $body['version'] ?? null, self::READS, true ) || ! isset( $body['snippets'] ) || ! is_array( $body['snippets'] ) || ! wp_is_numeric_array( $body['snippets'] ) ) {
 			return new \WP_Error( 'hksm_bad_format', __( 'This is not a Hooksmith export file.', 'hooksmith' ), array( 'status' => 400 ) );
 		}
 		if ( count( $body['snippets'] ) > self::MAX_SNIPPETS ) {
@@ -200,7 +210,10 @@ final class Transfer {
 		}
 		unset( $params['folder'] );
 		$params['folder_id'] = $folder;
-		$params['enabled']   = false;
+		if ( isset( $params['conditions'] ) && is_array( $params['conditions'] ) ) {
+			$params['conditions'] = Conditions::import( $params['conditions'] );
+		}
+		$params['enabled'] = false;
 
 		$row = Rest::save( null, $params, false );
 		return $row;

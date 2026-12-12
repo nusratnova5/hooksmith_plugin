@@ -96,7 +96,7 @@ class Test_Transfer extends HKSM_TestCase {
 		$doc = $response->get_data();
 		$this->assertSame( array( 'format', 'version', 'exported_at', 'snippets' ), array_keys( $doc ) );
 		$this->assertSame( 'hooksmith-snippets', $doc['format'] );
-		$this->assertSame( 1, $doc['version'] );
+		$this->assertSame( 2, $doc['version'] );
 		$this->assertMatchesRegularExpression( '/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/', $doc['exported_at'] );
 		$this->assertSame( array( 'title', 'description', 'type', 'code', 'placements', 'folder', 'tags' ), array_keys( $doc['snippets'][0] ) );
 		$this->assertSame( 'Box', $doc['snippets'][0]['folder'] );
@@ -220,8 +220,8 @@ class Test_Transfer extends HKSM_TestCase {
 
 	public function test_import_rejects_bad_requests() {
 		$this->assertSame( 'hksm_bad_format', $this->import( array( $this->item() ), array( 'format' => 'other' ) )->get_data()['code'] );
-		$this->assertSame( 'hksm_bad_format', $this->import( array( $this->item() ), array( 'version' => 2 ) )->get_data()['code'] );
-		$this->assertSame( 400, $this->import( array( $this->item() ), array( 'version' => 2 ) )->get_status() );
+		$this->assertSame( 'hksm_bad_format', $this->import( array( $this->item() ), array( 'version' => 3 ) )->get_data()['code'] );
+		$this->assertSame( 400, $this->import( array( $this->item() ), array( 'version' => 3 ) )->get_status() );
 		$too_many = $this->import( array_fill( 0, 201, $this->item() ) );
 		$this->assertSame( 400, $too_many->get_status() );
 		$this->assertSame( 'hksm_import_too_many', $too_many->get_data()['code'] );
@@ -230,6 +230,7 @@ class Test_Transfer extends HKSM_TestCase {
 		$this->assertSame( 'hksm_import_too_large', $big->get_data()['code'] );
 		$this->assertSame( 400, $this->import_raw( 'not json' )->get_status() );
 		$this->assertSame( array(), Store::all() );
+		$this->assertSame( 200, $this->import( array( $this->item() ), array( 'version' => 2 ) )->get_status() );
 	}
 
 	public function test_import_rebuilds_manifest_once() {

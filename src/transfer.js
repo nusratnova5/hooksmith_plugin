@@ -55,7 +55,7 @@ export function parseImportFile( text ) {
 	if (
 		! doc ||
 		doc.format !== FORMAT ||
-		doc.version !== 1 ||
+		! [ 1, 2 ].includes( doc.version ) ||
 		! Array.isArray( doc.snippets )
 	) {
 		return {
@@ -159,7 +159,7 @@ export function buildBody( batch ) {
 	return (
 		'{"format":"' +
 		FORMAT +
-		'","version":1,"snippets":[' +
+		'","version":2,"snippets":[' +
 		batch.map( ( item ) => item.json ).join( ',' ) +
 		']}'
 	);

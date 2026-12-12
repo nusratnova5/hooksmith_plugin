@@ -32,6 +32,14 @@ const indexes = ( batches ) =>
 	batches.map( ( b ) => b.map( ( i ) => i.index ) );
 
 describe( 'file checks', () => {
+	it( 'accepts export versions 1 and 2', () => {
+		expect(
+			parseImportFile( file( [], { version: 1 } ) ).error
+		).toBeFalsy();
+		expect(
+			parseImportFile( file( [], { version: 2 } ) ).error
+		).toBeFalsy();
+	} );
 	it( 'accepts 10 MB exactly and rejects one byte more', () => {
 		expect( IMPORT_FILE_MAX ).toBe( 10485760 );
 		expect( fileSizeError( 10485760 ) ).toBeNull();
@@ -43,7 +51,7 @@ describe( 'file checks', () => {
 			parseImportFile( file( [], { format: 'other' } ) ).error
 		).toBeTruthy();
 		expect(
-			parseImportFile( file( [], { version: 2 } ) ).error
+			parseImportFile( file( [], { version: 3 } ) ).error
 		).toBeTruthy();
 		expect(
 			parseImportFile( file( Array( 201 ).fill( {} ) ) ).error
@@ -141,7 +149,7 @@ describe( 'packBatches', () => {
 	it( 'builds the body from the measured strings', () => {
 		const body = buildBody( serialize( [ { a: 1 }, { b: 'é' } ] ) );
 		expect( body ).toBe(
-			'{"format":"hooksmith-snippets","version":1,"snippets":[{"a":1},{"b":"é"}]}'
+			'{"format":"hooksmith-snippets","version":2,"snippets":[{"a":1},{"b":"é"}]}'
 		);
 		expect( JSON.parse( body ).snippets ).toHaveLength( 2 );
 	} );
