@@ -281,6 +281,44 @@ function maybe_upgrade(): void {
 	if ( get_option( 'hksm_db_version' ) !== Store::DB_VERSION || get_option( 'hksm_compiler_version' ) !== Compiler::VERSION ) {
 		setup_site();
 	}
+	repair_load_order();
+}
+
+/**
+ * Put Hooksmith first in a site's active_plugins list, so Root snippets run before other plugins load. Lists
+ * without Hooksmith, and values that aren't arrays, are returned unchanged.
+ *
+ * @param mixed $plugins New value of active_plugins.
+ * @return mixed
+ */
+function keep_first( $plugins ) {
+	$me = plugin_basename( HKSM_FILE );
+	if ( ! is_array( $plugins ) || ! in_array( $me, $plugins, true ) ) {
+		return $plugins;
+	}
+	return array_merge( array( $me ), array_values( array_filter( $plugins, static fn( $plugin ): bool => $me !== $plugin ) ) );
+}
+
+/**
+ * On admin loads: if the stored list has Hooksmith but not first (another tool wrote it directly), write it back
+ * once. The option is autoloaded, so this reads nothing. When another plugin's filter keeps itself first, the
+ * filtered value equals the stored one and nothing is written. Not when network-active: that list isn't ours.
+ */
+function repair_load_order(): void {
+	$plugins = get_option( 'active_plugins' );
+	$me      = plugin_basename( HKSM_FILE );
+	if ( ! is_array( $plugins ) || ! in_array( $me, $plugins, true ) || ( $plugins[0] ?? null ) === $me ) {
+		return;
+	}
+	if ( is_multisite() ) {
+		if ( ! function_exists( 'is_plugin_active_for_network' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/plugin.php';
+		}
+		if ( is_plugin_active_for_network( $me ) ) {
+			return;
+		}
+	}
+	update_option( 'active_plugins', keep_first( $plugins ) );
 }
 
 /**
@@ -310,6 +348,7 @@ function load_textdomain(): void {
 register_activation_hook( HKSM_FILE, __NAMESPACE__ . '\activate' );
 add_action( 'init', __NAMESPACE__ . '\load_textdomain' );
 add_action( 'admin_init', __NAMESPACE__ . '\maybe_upgrade' );
+add_filter( 'pre_update_option_active_plugins', __NAMESPACE__ . '\keep_first' ); // Site lists only, never active_sitewide_plugins.
 add_action( 'wp_initialize_site', __NAMESPACE__ . '\on_new_site', 20 );
 add_action( 'rest_api_init', array( Rest::class, 'register' ) );
 add_filter( 'wpmu_drop_tables', array( Store::class, 'drop_tables' ) );
