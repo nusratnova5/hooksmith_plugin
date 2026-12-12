@@ -368,6 +368,206 @@ class Test_Revisions extends HKSM_TestCase {
 		}
 	}
 
+	private function list_route( int $id ): WP_REST_Response {
+		return $this->rest( 'GET', "/snippets/$id/revisions" );
+	}
+
+	private function one_route( int $id, int $revision_id ): WP_REST_Response {
+		return $this->rest( 'GET', "/snippets/$id/revisions/$revision_id" );
+	}
+
+	public function test_H16_list_shape() {
+		$id = $this->make_snippet( array( 'type' => 'css', 'code' => 'v0{}' ) ); // Pre-2b: its original becomes "Before history".
+		$this->put( $id, array( 'code' => 'v1{}' ) );
+		$author = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		if ( is_multisite() ) {
+			grant_super_admin( $author );
+		}
+		$admin = get_current_user_id();
+		wp_set_current_user( $author );
+		$this->put( $id, array( 'code' => 'v2{}' ) );
+		wp_set_current_user( $admin );
+		$this->put( $id, array( 'code' => 'v3{}' ) );
+		if ( is_multisite() ) {
+			revoke_super_admin( $author );
+			require_once ABSPATH . 'wp-admin/includes/ms.php';
+			wpmu_delete_user( $author );
+		} else {
+			require_once ABSPATH . 'wp-admin/includes/user.php';
+			wp_delete_user( $author );
+		}
+
+		$response = $this->list_route( $id );
+		$this->assertSame( 200, $response->get_status() );
+		$items = $response->get_data();
+		$this->assertCount( 4, $items );
+		$ids = array_column( $items, 'id' );
+		$this->assertSame( array_map( 'intval', array_column( $this->revision_rows( $id ), 'id' ) ), $ids ); // Newest first.
+		foreach ( $items as $i => $item ) {
+			$this->assertArrayNotHasKey( 'code', $item );
+			$this->assertArrayNotHasKey( 'placements', $item );
+			$this->assertSame( 'css', $item['type'] );
+			$this->assertMatchesRegularExpression( '/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/', $item['created_at'] );
+			$this->assertSame( 0 === $i, $item['current'] );
+		}
+		$this->assertSame( wp_get_current_user()->display_name, $items[0]['user']['name'] );
+		$this->assertSame( 'Deleted user', $items[1]['user']['name'] );
+		$this->assertSame( 'Before history', $items[3]['user']['name'] );
+		$this->assertSame( 0, $items[3]['user']['id'] );
+	}
+
+	public function test_H16b_list_with_missing_table_is_empty() {
+		global $wpdb;
+		$id    = $this->created_id();
+		$shown = $wpdb->show_errors( true );
+		$this->break_history( 'all' );
+		ob_start();
+		$response = $this->list_route( $id );
+		$output   = (string) ob_get_clean();
+		$wpdb->show_errors( $shown );
+		$this->assertSame( '', $output );
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( array(), $response->get_data() );
+	}
+
+	public function test_H17_current_false_when_newest_does_not_match() {
+		$id = $this->created_id();
+		$this->put( $id, array( 'code' => 'b{}' ) );
+		Store::update( $id, array( 'code' => 'changed{}' ) ); // As if the last record had failed.
+		$items = $this->list_route( $id )->get_data();
+		$this->assertFalse( $items[0]['current'] );
+		$this->assertFalse( $items[1]['current'] );
+	}
+
+	public function test_H18_single_revision() {
+		$a = $this->created_id( array( 'code' => 'a1{}' ) );
+		$this->put( $a, array( 'code' => 'a2{}' ) );
+		$b     = $this->created_id( array( 'code' => 'b1{}' ) );
+		$older = (int) $this->revision_rows( $a )[1]['id'];
+
+		$response = $this->one_route( $a, $older );
+		$this->assertSame( 200, $response->get_status() );
+		$data = $response->get_data();
+		$this->assertSame( 'a1{}', $data['code'] );
+		$this->assertSame( Store::get( $a )['placements'], $data['placements'] );
+		$this->assertFalse( $data['current'] );
+		$this->assertSame( $older, $data['id'] );
+
+		$this->assertSame( 'hksm_not_found', $this->one_route( $a, 999999 )->get_data()['code'] );
+		$foreign = $this->one_route( $a, (int) $this->revision_rows( $b )[0]['id'] );
+		$this->assertSame( 404, $foreign->get_status() );
+		$this->assertSame( 'hksm_not_found', $foreign->get_data()['code'] );
+		$this->assertSame( 404, $this->list_route( 999999 )->get_status() );
+	}
+
+	public function test_H18b_unicode_code_round_trips() {
+		$code = '/* héllo 🚀 */ a{}';
+		$id   = $this->created_id( array( 'code' => $code ) );
+		$data = $this->one_route( $id, (int) $this->revision_rows( $id )[0]['id'] )->get_data();
+		$this->assertSame( $code, $data['code'] );
+	}
+
+	public function test_H19_routes_refuse_without_capability() {
+		$id  = $this->created_id();
+		$rid = (int) $this->revision_rows( $id )[0]['id'];
+		$this->login_refused();
+		$this->assertSame( 403, $this->list_route( $id )->get_status() );
+		$this->assertSame( 403, $this->one_route( $id, $rid )->get_status() );
+		wp_set_current_user( 0 );
+		$this->assertSame( 401, $this->list_route( $id )->get_status() );
+		$this->assertSame( 401, $this->one_route( $id, $rid )->get_status() );
+	}
+
+	public function test_H20_restore_round_trip() {
+		foreach ( array( true, false ) as $enabled ) {
+			$id = $this->created_id(
+				array(
+					'code'    => 'old{}',
+					'enabled' => $enabled,
+				)
+			);
+			$this->put(
+				$id,
+				array(
+					'code'       => 'new{}',
+					'placements' => array( self::at( 'wp_footer' ) ),
+				)
+			);
+			$hash    = Store::get( $id )['file_hash'];
+			$version = $this->one_route( $id, (int) $this->revision_rows( $id )[1]['id'] )->get_data();
+
+			$restored = $this->put(
+				$id,
+				array(
+					'type'       => $version['type'],
+					'code'       => $version['code'],
+					'placements' => $version['placements'],
+				)
+			);
+
+			$this->assertSame( 200, $restored->get_status() );
+			$row = Store::get( $id );
+			$this->assertSame( 'old{}', $row['code'] );
+			$this->assertSame( 'wp_head', $row['placements'][0]['hook'] );
+			$this->assertSame( $enabled, $row['enabled'] );
+			$this->assertNotSame( $hash, $row['file_hash'] );
+			$this->assertStringContainsString( 'old{}', (string) file_get_contents( $this->snippet_path( $id ) ) );
+			$this->assertCount( 3, $this->revision_rows( $id ) );
+			$this->assertTrue( $this->list_route( $id )->get_data()[0]['current'] );
+		}
+	}
+
+	public function test_H21_restore_follows_current_rules() {
+		global $wpdb;
+		$id = $this->created_id();
+		$wpdb->insert(
+			Revisions::table(),
+			array(
+				'snippet_id' => $id,
+				'type'       => 'css',
+				'code'       => 'a{}',
+				'placements' => wp_json_encode( array( self::at( 'init' ) ) ),
+				'user_id'    => 1,
+				'created_at' => '2026-01-01 00:00:00',
+			)
+		);
+		$version = $this->one_route( $id, (int) $wpdb->insert_id )->get_data();
+		$before  = Store::get( $id );
+
+		$response = $this->put(
+			$id,
+			array(
+				'type'       => $version['type'],
+				'code'       => $version['code'],
+				'placements' => $version['placements'],
+			)
+		);
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertSame( 'hksm_output_hook', $response->get_data()['code'] );
+		$this->assertSame( $before, Store::get( $id ) );
+		$this->assertCount( 2, $this->revision_rows( $id ) );
+	}
+
+	public function test_H24_revisions_stay_on_their_site() {
+		if ( ! is_multisite() ) {
+			$this->markTestSkipped( 'Multisite only.' );
+		}
+		$id   = $this->created_id();
+		$rid  = (int) $this->revision_rows( $id )[0]['id'];
+		$site = self::factory()->blog->create();
+		switch_to_blog( $site );
+		\Hooksmith\setup_site();
+		$list = $this->list_route( $id );
+		$one  = $this->one_route( $id, $rid );
+		restore_current_blog();
+		$this->assertSame( 404, $list->get_status() );
+		$this->assertSame( 'hksm_not_found', $list->get_data()['code'] );
+		$this->assertSame( 404, $one->get_status() );
+		$this->assertSame( 200, $this->list_route( $id )->get_status() );
+		$this->assertSame( 200, $this->one_route( $id, $rid )->get_status() );
+	}
+
 	public function test_H22_upgrade_from_db_v2_creates_table_and_keeps_snippets() {
 		global $wpdb;
 		$a      = $this->make_snippet( array( 'code' => 'echo 1;' ) );

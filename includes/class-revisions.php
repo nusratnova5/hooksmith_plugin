@@ -91,6 +91,50 @@ final class Revisions {
 	}
 
 	/**
+	 * A snippet's revisions, newest first, without code or placements.
+	 *
+	 * @param int $snippet_id Snippet id.
+	 * @return array<int,array<string,mixed>> Empty when there are none or the table can't be read.
+	 */
+	public static function for_snippet( int $snippet_id ): array {
+		global $wpdb;
+		$suppressed = $wpdb->suppress_errors( true );
+		$rows       = $wpdb->get_results( $wpdb->prepare( 'SELECT id, snippet_id, type, user_id, created_at FROM %i WHERE snippet_id = %d ORDER BY id DESC LIMIT %d', self::table(), $snippet_id, self::KEEP ), ARRAY_A );
+		$wpdb->suppress_errors( $suppressed );
+		return is_array( $rows ) ? $rows : array();
+	}
+
+	/**
+	 * One revision with its code and placements, only when it belongs to that snippet.
+	 *
+	 * @param int $snippet_id  Snippet id.
+	 * @param int $revision_id Revision id.
+	 * @return array<string,mixed>|null
+	 */
+	public static function get( int $snippet_id, int $revision_id ): ?array {
+		global $wpdb;
+		$suppressed = $wpdb->suppress_errors( true );
+		$row        = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM %i WHERE id = %d AND snippet_id = %d', self::table(), $revision_id, $snippet_id ), ARRAY_A );
+		$wpdb->suppress_errors( $suppressed );
+		if ( ! is_array( $row ) ) {
+			return null;
+		}
+		$placements        = json_decode( (string) $row['placements'], true );
+		$row['placements'] = Rest::normalize_placements( is_array( $placements ) ? $placements : array() );
+		return $row;
+	}
+
+	/**
+	 * Whether a version holds exactly what a snippet holds now.
+	 *
+	 * @param array<string,mixed> $version Revision with code and placements.
+	 * @param array<string,mixed> $row     Snippet row.
+	 */
+	public static function matches( array $version, array $row ): bool {
+		return ! self::changed( $version, $row );
+	}
+
+	/**
 	 * Whether a save changed the code, type or placements, compared in their stored form.
 	 *
 	 * @param array<string,mixed> $a Row.

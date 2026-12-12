@@ -118,6 +118,33 @@ final class Rest {
 
 		register_rest_route(
 			self::NS,
+			'/snippets/(?P<id>\d+)/revisions',
+			array(
+				'methods'             => \WP_REST_Server::READABLE,
+				'callback'            => array( self::class, 'list_revisions' ),
+				'permission_callback' => $can,
+				'args'                => array(
+					'id' => array( 'type' => 'integer' ),
+				),
+			)
+		);
+
+		register_rest_route(
+			self::NS,
+			'/snippets/(?P<id>\d+)/revisions/(?P<revision_id>\d+)',
+			array(
+				'methods'             => \WP_REST_Server::READABLE,
+				'callback'            => array( self::class, 'get_revision' ),
+				'permission_callback' => $can,
+				'args'                => array(
+					'id'          => array( 'type' => 'integer' ),
+					'revision_id' => array( 'type' => 'integer' ),
+				),
+			)
+		);
+
+		register_rest_route(
+			self::NS,
 			'/snippets/export',
 			array(
 				'methods'             => \WP_REST_Server::READABLE,
@@ -292,6 +319,81 @@ final class Rest {
 				'deleted' => true,
 				'id'      => $row['id'],
 			)
+		);
+	}
+
+	/**
+	 * GET /snippets/{id}/revisions: newest first, without code.
+	 *
+	 * @param \WP_REST_Request<array<string,mixed>> $request Request.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	public static function list_revisions( \WP_REST_Request $request ) {
+		$row = Store::get( (int) $request['id'] );
+		if ( ! $row ) {
+			return self::not_found();
+		}
+		$items = array();
+		foreach ( Revisions::for_snippet( $row['id'] ) as $i => $revision ) {
+			$current = false;
+			if ( 0 === $i ) {
+				$newest  = Revisions::get( $row['id'], (int) $revision['id'] );
+				$current = $newest && Revisions::matches( $newest, $row );
+			}
+			$items[] = self::revision_out( $revision, $current );
+		}
+		return new \WP_REST_Response( $items );
+	}
+
+	/**
+	 * GET /snippets/{id}/revisions/{revision_id}: one version with its code.
+	 *
+	 * @param \WP_REST_Request<array<string,mixed>> $request Request.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	public static function get_revision( \WP_REST_Request $request ) {
+		$row = Store::get( (int) $request['id'] );
+		if ( ! $row ) {
+			return self::not_found();
+		}
+		$revision = Revisions::get( $row['id'], (int) $request['revision_id'] );
+		if ( ! $revision ) {
+			return self::not_found();
+		}
+		$newest = Revisions::for_snippet( $row['id'] )[0] ?? null;
+		$out    = self::revision_out( $revision, $newest && (int) $newest['id'] === (int) $revision['id'] && Revisions::matches( $revision, $row ) );
+
+		$out['code']       = (string) $revision['code'];
+		$out['placements'] = $revision['placements'];
+		return new \WP_REST_Response( $out );
+	}
+
+	/**
+	 * A revision as the admin app gets it.
+	 *
+	 * @param array<string,mixed> $revision Revision row.
+	 * @param bool                $current  Whether it is what the snippet holds now.
+	 * @return array<string,mixed>
+	 */
+	private static function revision_out( array $revision, bool $current ): array {
+		$user_id = (int) $revision['user_id'];
+		$user    = $user_id ? get_userdata( $user_id ) : false;
+		if ( ! $user_id ) {
+			$name = __( 'Before history', 'hooksmith' );
+		} elseif ( $user ) {
+			$name = $user->display_name;
+		} else {
+			$name = __( 'Deleted user', 'hooksmith' );
+		}
+		return array(
+			'id'         => (int) $revision['id'],
+			'created_at' => gmdate( 'Y-m-d\TH:i:s\Z', (int) strtotime( $revision['created_at'] . ' UTC' ) ),
+			'user'       => array(
+				'id'   => $user_id,
+				'name' => $name,
+			),
+			'type'       => (string) $revision['type'],
+			'current'    => $current,
 		);
 	}
 
