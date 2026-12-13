@@ -70,6 +70,103 @@ final class Snippets {
 	}
 
 	/**
+	 * Filter and sort stored rows for the list.
+	 *
+	 * @param array<int,array<string,mixed>> $rows Store rows.
+	 * @param array<string,string>           $args status (all, active, inactive, errors), type, folder (-1 any,
+	 *                                             0 none), tag ('' any, __untagged__), orderby (name, modified),
+	 *                                             order (asc, desc).
+	 * @return array<int,array<string,mixed>>
+	 */
+	public static function filter( array $rows, array $args ): array {
+		$status = (string) ( $args['status'] ?? '' );
+		$type   = (string) ( $args['type'] ?? '' );
+		$folder = '' === (string) ( $args['folder'] ?? '' ) ? -1 : (int) $args['folder'];
+		$tag    = mb_strtolower( (string) ( $args['tag'] ?? '' ) );
+
+		$rows = array_filter(
+			$rows,
+			static function ( array $row ) use ( $status, $type, $folder, $tag ): bool {
+				if ( ( 'active' === $status && ! $row['enabled'] ) || ( 'inactive' === $status && $row['enabled'] ) || ( 'errors' === $status && '' === (string) $row['error_message'] ) ) {
+					return false;
+				}
+				if ( ( '' !== $type && $row['type'] !== $type ) || ( -1 !== $folder && (int) $row['folder_id'] !== $folder ) ) {
+					return false;
+				}
+				if ( '' === $tag ) {
+					return true;
+				}
+				return '__untagged__' === $tag ? ! $row['tags'] : in_array( $tag, array_map( 'mb_strtolower', $row['tags'] ), true );
+			}
+		);
+
+		$by_date = 'modified' === ( $args['orderby'] ?? '' );
+		usort(
+			$rows,
+			static function ( array $a, array $b ) use ( $by_date ): int {
+				return $by_date
+					? array( $a['updated_at'], $a['id'] ) <=> array( $b['updated_at'], $b['id'] )
+					: array( mb_strtolower( $a['title'] ), $a['id'] ) <=> array( mb_strtolower( $b['title'] ), $b['id'] );
+			}
+		);
+		return 'desc' === ( $args['order'] ?? '' ) ? array_reverse( $rows ) : $rows;
+	}
+
+	/**
+	 * The text of a snippet's review notes. Unknown codes are skipped.
+	 *
+	 * @param array<string,mixed> $snippet A prepared snippet (see prepare()).
+	 * @return string[]
+	 */
+	public static function notes( array $snippet ): array {
+		$type       = strtoupper( (string) $snippet['type'] );
+		$placements = (array) $snippet['placements'];
+		$notes      = array();
+
+		foreach ( (array) $snippet['review'] as $code ) {
+			switch ( $code ) {
+				case 'output_hook':
+					$notes[] = sprintf(
+						/* translators: 1: snippet type (CSS, JS or HTML), 2: hook name. */
+						__( '%1$s on "%2$s" can print before the page starts. Move it to a page hook. Saving is refused until you do.', 'hooksmith' ),
+						$type,
+						(string) self::refused_output_hook( (string) $snippet['type'], array_values( $placements ) )
+					);
+					break;
+				case 'wrapper':
+					/* translators: %s: tag name, style or script. */
+					$notes[] = sprintf( __( 'The code is wrapped in <%s> tags. Saving removes them.', 'hooksmith' ), 'js' === $snippet['type'] ? 'script' : 'style' );
+					break;
+				case 'duplicate':
+					$notes[] = __( 'Two placements are the same. Saving merges them.', 'hooksmith' );
+					break;
+				case 'returns_value':
+					$notes[] = __( 'This snippet returns a value. Since this update, filters and shortcodes use it. Check it, then save to clear this note.', 'hooksmith' );
+					break;
+				case 'root_earlier':
+					$notes[] = __( "Root now runs before other plugins load. Check it doesn't call another plugin's functions, then save to clear this note.", 'hooksmith' );
+					break;
+				case 'pages_missing':
+					$pages   = (array) ( $snippet['conditions']['pages'] ?? array() );
+					$missing = count( array_filter( $pages, static fn( $page ): bool => ! empty( $page['missing'] ) ) );
+					$notes[] = sprintf(
+						/* translators: 1: pages not found, 2: pages chosen. */
+						_n( "%1\$d of %2\$d page wasn't found on this site. Choose it again or remove it.", "%1\$d of %2\$d pages weren't found on this site. Choose them again or remove them.", $missing, 'hooksmith' ),
+						$missing,
+						count( $pages )
+					);
+					break;
+				case 'shortcode_clash':
+					$names = array_values( array_filter( array_column( $placements, 'shortcode' ) ) );
+					/* translators: %s: shortcode name. */
+					$notes[] = sprintf( __( '[%s] is also registered by WordPress, the theme or another plugin; one of them replaces the other. Rename it.', 'hooksmith' ), $names[0] ?? '' );
+					break;
+			}
+		}
+		return $notes;
+	}
+
+	/**
 	 * Check and clean the fields of a create or update. Only the keys that were sent are returned; unknown ones
 	 * are dropped.
 	 *

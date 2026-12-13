@@ -19,7 +19,7 @@ final class Admin {
 	const SLUG = 'hooksmith';
 
 	/**
-	 * Hook into wp-admin.
+	 * Hook up the admin screens.
 	 */
 	public static function register(): void {
 		add_action( 'admin_menu', array( self::class, 'menu' ) );
@@ -27,24 +27,89 @@ final class Admin {
 	}
 
 	/**
-	 * Top-level menu page.
+	 * The menu: every page slug is one of Runner::OWN_PAGES, so no snippet runs on any of them.
 	 */
 	public static function menu(): void {
-		add_menu_page(
-			__( 'Hooksmith', 'hooksmith' ),
-			__( 'Hooksmith', 'hooksmith' ),
-			capability(),
-			self::SLUG,
-			array( self::class, 'render' ),
-			'dashicons-editor-code'
-		);
+		$title = __( 'Hooksmith', 'hooksmith' );
+		$hooks = array( add_menu_page( $title, $title, capability(), self::SLUG, array( self::class, 'render' ), 'dashicons-editor-code' ) );
+		foreach (
+			array(
+				self::SLUG          => __( 'All Snippets', 'hooksmith' ),
+				'hooksmith-new'     => __( 'Add New', 'hooksmith' ),
+				'hooksmith-folders' => __( 'Folders', 'hooksmith' ),
+				'hooksmith-import'  => __( 'Import', 'hooksmith' ),
+			) as $slug => $label
+		) {
+			$hooks[] = add_submenu_page( self::SLUG, $label, $label, capability(), $slug, array( self::class, 'render' ) );
+		}
+		foreach ( array_unique( array_filter( $hooks ) ) as $hook ) {
+			add_action( 'load-' . $hook, array( self::class, 'load' ) );
+		}
+	}
+
+	/**
+	 * Run the request's action before any output, so it can redirect or send a file.
+	 */
+	public static function load(): void {
+		// phpcs:disable WordPress.Security -- Actions::handle() checks the capability and nonce of every action.
+		$page   = isset( $_GET['page'] ) ? sanitize_key( $_GET['page'] ) : '';
+		$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( sanitize_key( $_SERVER['REQUEST_METHOD'] ) ) : 'GET';
+		$result = Actions::handle( $page, wp_unslash( $_GET ), wp_unslash( $_POST ), $_FILES, $method );
+		// phpcs:enable
+
+		if ( is_string( $result ) ) {
+			wp_safe_redirect( $result );
+			exit;
+		}
+		if ( isset( $result['download'] ) ) {
+			nocache_headers();
+			header( 'Content-Type: application/json; charset=utf-8' );
+			header( 'Content-Disposition: attachment; filename="' . sanitize_file_name( $result['download'] ) . '"' );
+			echo $result['body']; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- A JSON file download.
+			exit;
+		}
 	}
 
 	/**
 	 * The page.
 	 */
 	public static function render(): void {
-		echo '<div class="wrap"><h1>' . esc_html__( 'Hooksmith', 'hooksmith' ) . '</h1></div>';
+		echo '<div class="wrap">';
+		echo '<h1 class="wp-heading-inline">' . esc_html__( 'Snippets', 'hooksmith' ) . '</h1> ';
+		echo '<a class="page-title-action" href="' . esc_url( Actions::url( 'hooksmith-new' ) ) . '">' . esc_html__( 'Add New', 'hooksmith' ) . '</a>';
+		echo '<hr class="wp-header-end">';
+		foreach ( Actions::take_flashes() as $flash ) {
+			wp_admin_notice( esc_html( $flash['message'] ), array( 'type' => $flash['type'] ) );
+		}
+		self::render_list();
+		echo '</div>';
+	}
+
+	/**
+	 * Safe Mode link and the snippets table.
+	 */
+	private static function render_list(): void {
+		require_once ABSPATH . 'wp-admin/includes/class-wp-list-table.php';
+		require_once HKSM_DIR . 'includes/class-list-table.php';
+
+		echo '<form method="post" action="' . esc_url( Actions::url() ) . '" class="hksm-safe-mode">';
+		wp_nonce_field( 'hksm_regenerate_key' );
+		echo '<label for="hksm-safe-url">' . esc_html__( 'Safe Mode link:', 'hooksmith' ) . '</label> ';
+		echo '<input type="text" id="hksm-safe-url" class="regular-text code" readonly value="' . esc_url( Runner::safe_mode_url() ) . '"> ';
+		echo '<button type="button" class="button hksm-copy" data-target="hksm-safe-url">' . esc_html__( 'Copy', 'hooksmith' ) . '</button> ';
+		echo '<button type="submit" class="button hksm-confirm" name="hksm_regenerate" value="1">' . esc_html__( 'Regenerate', 'hooksmith' ) . '</button>';
+		echo '</form>';
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only filters.
+		$get   = wp_unslash( $_GET );
+		$table = new List_Table( $get );
+		$table->prepare_items();
+		$table->views();
+		echo '<form method="get" action="' . esc_url( admin_url( 'admin.php' ) ) . '">';
+		echo '<input type="hidden" name="page" value="' . esc_attr( self::SLUG ) . '">';
+		$table->search_box( __( 'Search snippets', 'hooksmith' ), 'hksm-search' );
+		$table->display();
+		echo '</form>';
 	}
 
 	/**
