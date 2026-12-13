@@ -137,8 +137,9 @@ final class Form {
 	 *
 	 * @param array<string,mixed>|null $row     Stored snippet, or null for a new one.
 	 * @param array<string,mixed>|null $refused A save that was refused: array{error:\WP_Error,input:array}.
+	 * @param array<string,mixed>|null $restore A version to fill the form with, from Snippets::revision().
 	 */
-	public static function render( ?array $row, ?array $refused = null ): void {
+	public static function render( ?array $row, ?array $refused = null, ?array $restore = null ): void {
 		$values = array_merge(
 			array(
 				'title'       => '',
@@ -152,6 +153,7 @@ final class Form {
 				'conditions'  => Conditions::DEFAULTS,
 			),
 			(array) $row,
+			$restore ? array_intersect_key( $restore, array_flip( array( 'code', 'type', 'placements' ) ) ) : array(),
 			(array) ( $refused['input'] ?? array() )
 		);
 		$id     = $row ? (int) $row['id'] : 0;
@@ -164,6 +166,8 @@ final class Form {
 
 		if ( $refused ) {
 			wp_admin_notice( esc_html( $refused['error']->get_error_message() ), array( 'type' => 'error' ) );
+		} elseif ( $restore ) {
+			wp_admin_notice( esc_html__( 'An earlier version is filled in below. Nothing changes until you save.', 'hooksmith' ), array( 'type' => 'info' ) );
 		} elseif ( $row ) {
 			self::status( $row );
 		}
@@ -172,7 +176,7 @@ final class Form {
 		$url  = $id ? Actions::url( Admin::SLUG, array( 'id' => $id ) ) : Actions::url( 'hooksmith-new' );
 
 		echo '<form method="post" id="hksm-form" action="' . esc_url( $url ) . '" data-id="' . esc_attr( (string) $id ) . '"';
-		echo $refused ? ' data-dirty="1"' : '';
+		echo $refused || $restore ? ' data-dirty="1"' : '';
 		echo isset( $data['line'] ) ? ' data-error-line="' . esc_attr( (string) (int) $data['line'] ) . '"' : '';
 		echo '>';
 		wp_nonce_field( 'hksm_save_' . $id );
@@ -198,6 +202,81 @@ final class Form {
 
 		submit_button( __( 'Save', 'hooksmith' ) );
 		echo '</form>';
+
+		if ( $row ) {
+			self::history( (int) $row['id'] );
+		}
+	}
+
+	/**
+	 * The kept versions, newest first.
+	 *
+	 * @param int $id Snippet id.
+	 */
+	private static function history( int $id ): void {
+		$items = Snippets::revisions( $id );
+		if ( is_wp_error( $items ) || ! $items ) {
+			return;
+		}
+		echo '<div class="postbox hksm-box"><div class="inside"><h2>' . esc_html__( 'History', 'hooksmith' ) . '</h2><table class="widefat striped"><tbody>';
+		foreach ( $items as $item ) {
+			echo '<tr><td>' . esc_html( self::when( $item ) ) . ( $item['current'] ? ' ' . esc_html__( '(current)', 'hooksmith' ) : '' ) . '</td>';
+			echo '<td>' . esc_html( $item['user']['name'] ) . '</td><td>' . esc_html( strtoupper( $item['type'] ) ) . '</td><td>';
+			foreach (
+				array(
+					'revision' => __( 'View', 'hooksmith' ),
+					'restore'  => __( 'Restore', 'hooksmith' ),
+				) as $arg => $label
+			) {
+				$url = Actions::url(
+					Admin::SLUG,
+					array(
+						'id' => $id,
+						$arg => $item['id'],
+					)
+				);
+				echo '<a href="' . esc_url( $url ) . '">' . esc_html( $label ) . '</a> ';
+			}
+			echo '</td></tr>';
+		}
+		echo '</tbody></table></div></div>';
+	}
+
+	/**
+	 * A version's time in the site's time zone.
+	 *
+	 * @param array<string,mixed> $version Version.
+	 */
+	private static function when( array $version ): string {
+		return (string) wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), (int) strtotime( $version['created_at'] ) );
+	}
+
+	/**
+	 * One version, read-only.
+	 *
+	 * @param array<string,mixed> $row     Stored snippet.
+	 * @param array<string,mixed> $version Version, from Snippets::revision().
+	 */
+	public static function version( array $row, array $version ): void {
+		$id = (int) $row['id'];
+		/* translators: 1: date and time, 2: user name. */
+		echo '<h2>' . esc_html( sprintf( __( 'Version of %1$s by %2$s', 'hooksmith' ), self::when( $version ), $version['user']['name'] ) ) . '</h2>';
+		$hooks = array_map(
+			static fn( array $p ): string => '@shortcode' === $p['hook'] ? '[' . $p['shortcode'] . ']' : $p['hook'] . ' (' . $p['priority'] . ')',
+			$version['placements']
+		);
+		echo '<p>' . esc_html( strtoupper( $version['type'] ) . ' — ' . implode( ', ', $hooks ) ) . '</p>';
+		echo '<textarea class="widefat code" rows="20" readonly aria-label="' . esc_attr__( 'Code', 'hooksmith' ) . '">' . "\n" . esc_textarea( $version['code'] ) . '</textarea>';
+		echo '<p><a class="button button-primary" href="' . esc_url(
+			Actions::url(
+				Admin::SLUG,
+				array(
+					'id'      => $id,
+					'restore' => $version['id'],
+				)
+			)
+		) . '">' . esc_html__( 'Restore', 'hooksmith' ) . '</a> ';
+		echo '<a class="button" href="' . esc_url( Actions::url( Admin::SLUG, array( 'id' => $id ) ) ) . '">' . esc_html__( 'Back to the snippet', 'hooksmith' ) . '</a></p>';
 	}
 
 	/**

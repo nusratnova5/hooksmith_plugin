@@ -149,6 +149,9 @@ final class Admin {
 	 * The page.
 	 */
 	public static function render(): void {
+		if ( ! current_user_can( capability() ) ) {
+			wp_die( esc_html__( 'You are not allowed to manage snippets.', 'hooksmith' ), '', array( 'response' => 403 ) );
+		}
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Which screen to show.
 		$page = isset( $_GET['page'] ) ? sanitize_key( $_GET['page'] ) : '';
 		$id   = isset( $_GET['id'] ) ? (int) $_GET['id'] : 0;
@@ -173,7 +176,7 @@ final class Admin {
 
 		// A refused save always shows the form again, even if the snippet is gone: the code must not be lost.
 		if ( $row || self::$refused || 'hooksmith-new' === $page ) {
-			Form::render( $row, self::$refused );
+			self::render_snippet( $row );
 		} else {
 			if ( self::SLUG === $page && $id ) {
 				wp_admin_notice( esc_html__( 'That snippet no longer exists.', 'hooksmith' ), array( 'type' => 'error' ) );
@@ -184,6 +187,31 @@ final class Admin {
 		}
 		echo '</div>';
 		self::$refused = null;
+	}
+
+	/**
+	 * The form, or one earlier version, or the form filled with it.
+	 *
+	 * @param array<string,mixed>|null $row Stored snippet, or null for a new one.
+	 */
+	private static function render_snippet( ?array $row ): void {
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Reading a version changes nothing.
+		$view    = isset( $_GET['revision'] ) ? (int) $_GET['revision'] : 0;
+		$restore = isset( $_GET['restore'] ) ? (int) $_GET['restore'] : 0;
+		// phpcs:enable
+		$version = null;
+		if ( $row && ! self::$refused && ( $view || $restore ) ) {
+			$version = Snippets::revision( (int) $row['id'], $view ? $view : $restore );
+			if ( is_wp_error( $version ) ) {
+				wp_admin_notice( esc_html__( 'That version no longer exists.', 'hooksmith' ), array( 'type' => 'error' ) );
+				$version = null;
+			}
+		}
+		if ( $version && $view ) {
+			Form::version( $row, $version );
+			return;
+		}
+		Form::render( $row, self::$refused, $version );
 	}
 
 	/**

@@ -66,6 +66,7 @@
 
 		if ( data.editor && window.wp && wp.codeEditor ) {
 			editor = wp.codeEditor.initialize( textarea[ 0 ], data.editor ).codemirror;
+			editor.setOption( 'mode', data.modes[ $( '#hksm-type' ).val() ] );
 			markErrorLine( parseInt( form.data( 'error-line' ), 10 ) );
 		}
 
