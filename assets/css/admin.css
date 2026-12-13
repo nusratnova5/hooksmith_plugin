@@ -1,0 +1,19 @@
+.hksm-safe-mode { margin: 12px 0; }
+.hksm-badge { padding: 1px 6px; border: 1px solid #c3c4c7; border-radius: 3px; font-size: 11px; color: #50575e; }
+.hksm-note { margin: 4px 0; color: #996800; }
+.hksm-error { margin: 4px 0; color: #d63638; }
+.hksm-box { margin: 16px 0; }
+.hksm-box h2 { margin: 8px 0; font-size: 14px; }
+.hksm-placement { margin-bottom: 8px; }
+.hksm-placement .description { margin-top: 2px; }
+#hksm-form .CodeMirror { height: 420px; border: 1px solid #8c8f94; }
+.hksm-error-line { background: #fcf0f1; }
+#hksm-page-list { margin: 0 0 8px; }
+.ui-autocomplete { position: absolute; z-index: 100100; max-height: 260px; overflow-y: auto; margin: 0; padding: 4px 0; background: #fff; border: 1px solid #8c8f94; }
+.ui-autocomplete li { margin: 0; }
+.ui-autocomplete .ui-menu-item-wrapper { padding: 4px 10px; cursor: pointer; }
+.ui-autocomplete .ui-state-active { background: #2271b1; color: #fff; }
+.hksm-columns { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
+.hksm-columns > :first-child { flex: 0 1 320px; }
+.hksm-columns > :last-child { flex: 1 1 420px; }
+.hksm-columns form.hksm-inline { display: inline; }

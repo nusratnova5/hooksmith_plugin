@@ -30,6 +30,7 @@ final class Admin {
 	 */
 	public static function register(): void {
 		add_action( 'admin_menu', array( self::class, 'menu' ) );
+		add_action( 'admin_enqueue_scripts', array( self::class, 'enqueue' ) );
 		add_action( 'admin_notices', array( self::class, 'notices' ) );
 	}
 
@@ -52,6 +53,72 @@ final class Admin {
 		foreach ( array_unique( array_filter( $hooks ) ) as $hook ) {
 			add_action( 'load-' . $hook, array( self::class, 'load' ) );
 		}
+	}
+
+	/**
+	 * The script and style, on the plugin's own pages only.
+	 */
+	public static function enqueue(): void {
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Which screen this is.
+		$page = isset( $_GET['page'] ) ? sanitize_key( $_GET['page'] ) : '';
+		$id   = isset( $_GET['id'] ) ? (int) $_GET['id'] : 0;
+		// phpcs:enable
+		if ( ! in_array( $page, Runner::OWN_PAGES, true ) ) {
+			return;
+		}
+
+		$modes  = array(
+			'php'  => 'text/x-php', // Code without an opening tag.
+			'css'  => 'text/css',
+			'js'   => 'text/javascript',
+			'html' => 'text/html',
+		);
+		$row    = self::SLUG === $page && $id ? Store::get( $id ) : null;
+		$mode   = $modes[ $row['type'] ?? 'php' ] ?? $modes['php'];
+		$editor = false;
+		if ( 'hooksmith-new' === $page || $row ) {
+			// False when the user turned syntax highlighting off: the plain textarea stays.
+			$editor = wp_enqueue_code_editor(
+				array(
+					'type'       => $mode,
+					'codemirror' => array(
+						'mode'    => $mode,
+						'lint'    => false,
+						'gutters' => array(),
+					),
+				)
+			);
+		}
+
+		$version = (string) filemtime( HKSM_DIR . 'assets/js/admin.js' );
+		$deps    = array( 'jquery', 'jquery-ui-autocomplete', 'wp-api-fetch' );
+		if ( $editor ) {
+			$deps[] = 'code-editor';
+		}
+		wp_enqueue_script( 'hooksmith-admin', plugins_url( 'assets/js/admin.js', HKSM_FILE ), $deps, $version, true );
+		wp_enqueue_style( 'hooksmith-admin', plugins_url( 'assets/css/admin.css', HKSM_FILE ), array(), (string) filemtime( HKSM_DIR . 'assets/css/admin.css' ) );
+		wp_add_inline_script(
+			'hooksmith-admin',
+			'window.hksmAdmin = ' . wp_json_encode(
+				array(
+					'editor'  => $editor,
+					'modes'   => $modes,
+					'presets' => Form::presets(),
+					'help'    => Form::help(),
+					'i18n'    => array(
+						'confirm'           => __( 'Are you sure? This cannot be undone.', 'hooksmith' ),
+						'confirmBulkDelete' => __( 'Delete the ticked snippets? This cannot be undone.', 'hooksmith' ),
+						'copied'            => __( 'Copied', 'hooksmith' ),
+						'restoreText'       => __( "A save didn't finish. Restore what you typed?", 'hooksmith' ),
+						'restore'           => __( 'Restore', 'hooksmith' ),
+						'dismiss'           => __( 'Dismiss', 'hooksmith' ),
+						'removePage'        => __( 'Remove', 'hooksmith' ),
+					),
+				),
+				JSON_HEX_TAG
+			) . ';',
+			'before'
+		);
 	}
 
 	/**
@@ -131,7 +198,7 @@ final class Admin {
 		echo '<label for="hksm-safe-url">' . esc_html__( 'Safe Mode link:', 'hooksmith' ) . '</label> ';
 		echo '<input type="text" id="hksm-safe-url" class="regular-text code" readonly value="' . esc_url( Runner::safe_mode_url() ) . '"> ';
 		echo '<button type="button" class="button hksm-copy" data-target="hksm-safe-url">' . esc_html__( 'Copy', 'hooksmith' ) . '</button> ';
-		echo '<button type="submit" class="button hksm-confirm" name="hksm_regenerate" value="1">' . esc_html__( 'Regenerate', 'hooksmith' ) . '</button>';
+		echo '<button type="submit" class="button hksm-confirm" name="hksm_regenerate" value="1" data-confirm="' . esc_attr__( 'Create a new link? The old one stops working.', 'hooksmith' ) . '">' . esc_html__( 'Regenerate', 'hooksmith' ) . '</button>';
 		echo '</form>';
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only filters.
@@ -139,7 +206,7 @@ final class Admin {
 		$table = new List_Table( $get );
 		$table->prepare_items();
 		$table->views();
-		echo '<form method="get" action="' . esc_url( admin_url( 'admin.php' ) ) . '">';
+		echo '<form method="get" id="hksm-list-form" action="' . esc_url( admin_url( 'admin.php' ) ) . '">';
 		echo '<input type="hidden" name="page" value="' . esc_attr( self::SLUG ) . '">';
 		$table->search_box( __( 'Search snippets', 'hooksmith' ), 'hksm-search' );
 		$table->display();

@@ -1,0 +1,380 @@
+/**
+ * Hooksmith admin screens. Everything works without this file except adding placements and searching pages.
+ */
+/* global jQuery, wp, hksmAdmin */
+( function ( $ ) {
+	'use strict';
+
+	var data = window.hksmAdmin || { presets: [], help: {}, modes: {}, i18n: {}, editor: false };
+
+	/* Copy and confirm buttons, on every screen. */
+
+	$( document ).on( 'click', '.hksm-copy', function () {
+		var button = $( this );
+		var field = document.getElementById( button.data( 'target' ) );
+		var label = button.text();
+		var done = function () {
+			button.text( data.i18n.copied );
+			window.setTimeout( function () {
+				button.text( label );
+			}, 2000 );
+		};
+
+		if ( window.navigator.clipboard ) {
+			window.navigator.clipboard.writeText( field.value ).then( done );
+		} else {
+			field.select();
+			document.execCommand( 'copy' );
+			done();
+		}
+	} );
+
+	$( document ).on( 'click', '.hksm-confirm', function ( event ) {
+		if ( ! window.confirm( $( this ).data( 'confirm' ) || data.i18n.confirm ) ) {
+			event.preventDefault();
+		}
+	} );
+
+	$( document ).on( 'submit', '#hksm-list-form', function ( event ) {
+		var form = $( this );
+		var submitter = event.originalEvent && event.originalEvent.submitter;
+		var chosen = [ form.find( 'select[name="action"]' ).val(), form.find( 'select[name="action2"]' ).val() ];
+		var ticked = form.find( 'input[name="snippet[]"]:checked' ).length;
+
+		if ( submitter && 'filter_action' === submitter.name ) {
+			return;
+		}
+		if ( ticked && -1 !== chosen.indexOf( 'delete' ) && ! window.confirm( data.i18n.confirmBulkDelete ) ) {
+			event.preventDefault();
+		}
+	} );
+
+	/* The add/edit form. */
+
+	$( function () {
+		var form = $( '#hksm-form' );
+		if ( ! form.length ) {
+			return;
+		}
+
+		var id = String( form.data( 'id' ) );
+		var draftKey = 'hksm_draft_' + id;
+		var textarea = $( '#hksm-code' );
+		var editor = null;
+		var submitting = false;
+		var nextRow = 1000;
+
+		if ( data.editor && window.wp && wp.codeEditor ) {
+			editor = wp.codeEditor.initialize( textarea[ 0 ], data.editor ).codemirror;
+			markErrorLine( parseInt( form.data( 'error-line' ), 10 ) );
+		}
+
+		function markErrorLine( line ) {
+			if ( line > 0 ) {
+				editor.addLineClass( line - 1, 'background', 'hksm-error-line' );
+				editor.scrollIntoView( { line: line - 1, ch: 0 }, 100 );
+			}
+		}
+
+		/* Placements. */
+
+		function presetsFor( type ) {
+			return data.presets.filter( function ( preset ) {
+				return -1 !== preset.types.indexOf( type );
+			} );
+		}
+
+		function helpFor( type, hook, custom ) {
+			if ( 'php' === type ) {
+				return data.help.php[ hook ] || data.help.php[ 'default' ];
+			}
+			return custom && hook ? data.help.web.custom : '';
+		}
+
+		function refreshRow( row ) {
+			var hook = String( row.find( '.hksm-preset' ).val() || '' ).split( '|' )[ 0 ];
+			var custom = '@custom' === hook;
+
+			row.find( '.hksm-custom' ).toggle( custom );
+			row.find( '.hksm-shortcode' ).toggle( '@shortcode' === hook );
+			row.find( '.hksm-priority' ).toggle( '@shortcode' !== hook && '@root' !== hook );
+			row.find( '.hksm-help' ).text(
+				helpFor( $( '#hksm-type' ).val(), custom ? row.find( '.hksm-custom' ).val() : hook, custom )
+			);
+		}
+
+		function fillPresets( row ) {
+			var select = row.find( '.hksm-preset' );
+			var current = select.val();
+
+			select.empty();
+			presetsFor( $( '#hksm-type' ).val() ).forEach( function ( preset ) {
+				select.append( $( '<option>' ).val( preset.key ).text( preset.label ) );
+			} );
+			select.val( current );
+			if ( null === select.val() ) {
+				select.prop( 'selectedIndex', 0 );
+				row.find( '.hksm-priority' ).val( String( select.val() ).split( '|' )[ 1 ] );
+			}
+		}
+
+		function placementRows() {
+			return $( '#hksm-placements .hksm-placement' );
+		}
+
+		function refreshPlacements() {
+			var rows = placementRows();
+
+			rows.each( function () {
+				refreshRow( $( this ) );
+			} );
+			// The last placement can't be removed: a snippet needs one.
+			rows.find( '.hksm-remove-placement' ).toggle( rows.length > 1 );
+		}
+
+		function addRow( index ) {
+			var row = $( $( '#hksm-placement-row' ).html().replace( /__i__/g, index ).trim() );
+
+			$( '#hksm-placements' ).append( row );
+			fillPresets( row );
+			return row;
+		}
+
+		$( '#hksm-type' ).on( 'change', function () {
+			var type = $( this ).val();
+
+			placementRows().each( function () {
+				fillPresets( $( this ) );
+			} );
+			refreshPlacements();
+			if ( editor ) {
+				editor.setOption( 'mode', data.modes[ type ] );
+			}
+		} );
+
+		form.on( 'change', '.hksm-preset', function () {
+			var row = $( this ).closest( '.hksm-placement' );
+
+			row.find( '.hksm-priority' ).val( String( $( this ).val() ).split( '|' )[ 1 ] );
+			refreshRow( row );
+		} );
+		form.on( 'input', '.hksm-custom', function () {
+			refreshRow( $( this ).closest( '.hksm-placement' ) );
+		} );
+		form.on( 'click', '.hksm-add-placement', function () {
+			var row = addRow( nextRow++ );
+
+			row.find( '.hksm-priority' ).val( String( row.find( '.hksm-preset' ).val() ).split( '|' )[ 1 ] );
+			refreshPlacements();
+		} );
+		form.on( 'click', '.hksm-remove-placement', function () {
+			$( this ).closest( '.hksm-placement' ).remove();
+			refreshPlacements();
+		} );
+
+		/* Conditions. */
+
+		function refreshConditions() {
+			$( '.hksm-pages' ).toggle( $( '#hksm-pages-on' ).prop( 'checked' ) );
+			$( '.hksm-urls' ).toggle( $( '#hksm-urls-on' ).prop( 'checked' ) );
+			$( '.hksm-cache-warning' ).prop( 'hidden', 'any' === $( '#hksm-who' ).val() );
+		}
+
+		function addPage( value, label ) {
+			var item = $( '<li>' );
+
+			item.append( $( '<input type="hidden" name="conditions[pages][]">' ).val( value ) );
+			item.append( $( '<span>' ).text( label ) );
+			item.append( ' ' );
+			item.append(
+				$( '<button type="button" class="button-link button-link-delete hksm-remove-page">' ).text(
+					data.i18n.removePage
+				)
+			);
+			$( '#hksm-page-list' ).append( item );
+		}
+
+		function pageList() {
+			return $( '#hksm-page-list li' )
+				.map( function () {
+					return { value: $( this ).find( 'input' ).val(), label: $( this ).find( 'span' ).text() };
+				} )
+				.get();
+		}
+
+		$( '#hksm-pages-on, #hksm-urls-on, #hksm-who' ).on( 'change', refreshConditions );
+		form.on( 'click', '.hksm-remove-page', function () {
+			$( this ).closest( 'li' ).remove();
+		} );
+
+		if ( $.fn.autocomplete && window.wp && wp.apiFetch ) {
+			$( '#hksm-page-search' )
+				.autocomplete( {
+					minLength: 2,
+					delay: 300,
+					source: function ( request, respond ) {
+						wp.apiFetch( {
+							path: '/wp/v2/search?type=post&per_page=20&search=' + encodeURIComponent( request.term ),
+						} )
+							.then( function ( rows ) {
+								respond(
+									rows.map( function ( row ) {
+										// Titles arrive with HTML entities.
+										var title = new window.DOMParser().parseFromString( row.title, 'text/html' )
+											.documentElement.textContent;
+										return { label: title || '#' + row.id, value: row.id };
+									} )
+								);
+							} )
+							.catch( function () {
+								respond( [] );
+							} );
+					},
+					select: function ( event, ui ) {
+						var value = JSON.stringify( { id: ui.item.value } );
+						var listed = pageList().some( function ( page ) {
+							return page.value === value;
+						} );
+
+						if ( ! listed ) {
+							addPage( value, ui.item.label );
+						}
+						this.value = '';
+						return false;
+					},
+				} )
+				.on( 'keydown', function ( event ) {
+					// Enter picks a suggestion; it never saves the snippet.
+					if ( 'Enter' === event.key ) {
+						event.preventDefault();
+					}
+				} );
+		}
+
+		/* Unsaved changes and the draft copy. */
+
+		function fields() {
+			if ( editor ) {
+				editor.save();
+			}
+			return form.serializeArray().filter( function ( field ) {
+				return '_wpnonce' !== field.name && '_wp_http_referer' !== field.name;
+			} );
+		}
+
+		function storage( action ) {
+			try {
+				return action( window.sessionStorage );
+			} catch ( e ) {
+				return null; // Blocked or full: the draft copy is only a safety net.
+			}
+		}
+
+		function restore( draft ) {
+			var checked = {};
+
+			placementRows().remove();
+			$( '#hksm-page-list' ).empty();
+			draft.pages.forEach( function ( page ) {
+				addPage( page.value, page.label );
+			} );
+			draft.fields.forEach( function ( field ) {
+				var match = field.name.match( /^placements\[(\d+)\]\[preset\]$/ );
+				if ( 'type' === field.name ) {
+					$( '#hksm-type' ).val( field.value );
+				} else if ( match ) {
+					addRow( match[ 1 ] );
+					nextRow = Math.max( nextRow, parseInt( match[ 1 ], 10 ) + 1 );
+				}
+			} );
+			draft.fields.forEach( function ( field ) {
+				var input = form.find( '[name="' + field.name + '"]' ).not( '[type="hidden"]' );
+
+				if ( 'conditions[pages][]' === field.name ) {
+					return;
+				}
+				if ( input.is( ':checkbox' ) ) {
+					checked[ field.name ] = checked[ field.name ] || input.val() === field.value;
+				} else {
+					input.val( field.value );
+				}
+			} );
+			form.find( ':checkbox' ).each( function () {
+				this.checked = !! checked[ this.name ];
+			} );
+			if ( editor ) {
+				editor.setValue( textarea.val() );
+				editor.setOption( 'mode', data.modes[ $( '#hksm-type' ).val() ] );
+			}
+			refreshPlacements();
+			refreshConditions();
+		}
+
+		function offerDraft() {
+			var draft = storage( function ( store ) {
+				return JSON.parse( store.getItem( draftKey ) );
+			} );
+
+			if ( ! draft || JSON.stringify( draft.fields ) === JSON.stringify( fields() ) ) {
+				return;
+			}
+			var notice = $( '<div class="notice notice-warning">' ).append( $( '<p>' ).text( data.i18n.restoreText + ' ' ) );
+			$( '<button type="button" class="button">' )
+				.text( data.i18n.restore )
+				.on( 'click', function () {
+					restore( draft );
+					notice.remove();
+				} )
+				.appendTo( notice.find( 'p' ) );
+			notice.find( 'p' ).append( ' ' );
+			$( '<button type="button" class="button-link">' )
+				.text( data.i18n.dismiss )
+				.on( 'click', function () {
+					storage( function ( store ) {
+						store.removeItem( draftKey );
+					} );
+					notice.remove();
+				} )
+				.appendTo( notice.find( 'p' ) );
+			form.before( notice );
+		}
+
+		refreshPlacements();
+		refreshConditions();
+
+		var initial = JSON.stringify( fields() );
+
+		if ( /[?&]hksm_saved=1/.test( window.location.search ) ) {
+			storage( function ( store ) {
+				store.removeItem( draftKey );
+				store.removeItem( 'hksm_draft_0' );
+			} );
+		} else if ( ! form.data( 'dirty' ) ) {
+			// A refused save already shows what was typed, so there is nothing to offer there.
+			offerDraft();
+		}
+
+		form.on( 'submit', function () {
+			var draft = { fields: fields(), pages: pageList() };
+
+			submitting = true;
+			storage( function ( store ) {
+				store.setItem( draftKey, JSON.stringify( draft ) );
+			} );
+		} );
+
+		$( window ).on( 'beforeunload', function ( event ) {
+			if ( ! submitting && ( form.data( 'dirty' ) || JSON.stringify( fields() ) !== initial ) ) {
+				event.preventDefault();
+				return '';
+			}
+		} );
+
+		$( document ).on( 'keydown', function ( event ) {
+			if ( ( event.metaKey || event.ctrlKey ) && 's' === event.key ) {
+				event.preventDefault();
+				form.find( '#submit' ).trigger( 'click' );
+			}
+		} );
+	} );
+} )( jQuery );
