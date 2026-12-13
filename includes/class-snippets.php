@@ -59,6 +59,17 @@ final class Snippets {
 	const MAX_TAG_LENGTH = 32;
 
 	/**
+	 * Every snippet, or those whose title, description, tags or code contain the term (first 200 characters).
+	 *
+	 * @param string $term Search box text.
+	 * @return array<int,array<string,mixed>>
+	 */
+	public static function search( string $term ): array {
+		$term = mb_substr( trim( $term ), 0, 200 );
+		return '' === $term ? Store::all() : Store::search( $term );
+	}
+
+	/**
 	 * Check and clean the fields of a create or update. Only the keys that were sent are returned; unknown ones
 	 * are dropped.
 	 *

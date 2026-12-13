@@ -76,6 +76,11 @@ final class Runner {
 	private static $fatal_handled = false;
 
 	/**
+	 * Slugs of the plugin's admin pages.
+	 */
+	const OWN_PAGES = array( 'hooksmith', 'hooksmith-new', 'hooksmith-folders', 'hooksmith-import' );
+
+	/**
 	 * Entry point, called when the plugin file loads.
 	 */
 	public static function boot(): void {
@@ -139,33 +144,17 @@ final class Runner {
 	}
 
 	/**
-	 * Whether this request is for the plugin's own REST routes or admin page,
-	 * where snippets never run so a broken snippet cannot break the editor.
+	 * Whether this request is for one of the plugin's own admin pages, where snippets never run so a broken
+	 * snippet cannot break the editor. Every screen and every form submit uses one of these URLs.
 	 */
 	public static function is_own_request(): bool {
-		// phpcs:disable WordPress.Security.NonceVerification -- Read-only routing check.
-		// Mirrors WP::parse_request(): POST beats GET, and both beat the pretty-permalink path.
-		foreach ( array( $_POST, $_GET ) as $source ) {
-			if ( isset( $source['rest_route'] ) ) {
-				return 0 === strpos( sanitize_text_field( wp_unslash( $source['rest_route'] ) ), '/hooksmith/' );
-			}
-		}
-
-		$uri  = isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
-		$path = (string) wp_parse_url( $uri, PHP_URL_PATH );
-		$home = rtrim( (string) wp_parse_url( (string) get_option( 'home' ), PHP_URL_PATH ), '/' );
-		foreach ( array( '/', '/index.php/' ) as $front ) {
-			if ( 0 === strpos( $path, $home . $front . rest_get_url_prefix() . '/hooksmith/' ) ) {
-				return true;
-			}
-		}
-
 		// $pagenow is not set yet when plugins load, so look at the script itself.
 		$script = isset( $_SERVER['SCRIPT_NAME'] ) ? sanitize_text_field( wp_unslash( $_SERVER['SCRIPT_NAME'] ) ) : '';
+		// phpcs:disable WordPress.Security.NonceVerification -- Read-only routing check.
 		return is_admin()
 			&& 'admin.php' === basename( $script )
 			&& isset( $_GET['page'] )
-			&& 'hooksmith' === $_GET['page'];
+			&& in_array( $_GET['page'], self::OWN_PAGES, true );
 		// phpcs:enable
 	}
 
@@ -447,8 +436,21 @@ final class Runner {
 		}
 		$compile = Compiler::fatal_error( $error );
 		if ( null !== $compile ) {
-			send_error_json( $compile );
+			self::print_compile_error( $compile );
 		}
+	}
+
+	/**
+	 * Report a compile error that ended the request: a message on a page, JSON anywhere else.
+	 *
+	 * @param \WP_Error $compile Compile error.
+	 */
+	public static function print_compile_error( \WP_Error $compile ): void {
+		if ( ! self::prints_html() ) {
+			send_error_json( $compile );
+			return;
+		}
+		echo '<p>' . esc_html( $compile->get_error_message() . ' ' . __( 'Go back: your code is kept in this browser.', 'hooksmith' ) ) . '</p>';
 	}
 
 	/**

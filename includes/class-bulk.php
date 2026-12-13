@@ -26,54 +26,31 @@ final class Bulk {
 	const ACTIONS = array( 'enable', 'disable', 'move', 'add_tag', 'remove_tag', 'delete' );
 
 	/**
-	 * Route args.
+	 * Apply one action to several snippets.
 	 *
-	 * @return array<string,array<string,mixed>>
+	 * @param string            $action One of ACTIONS.
+	 * @param array<int,mixed>  $ids    Snippet ids.
+	 * @param int               $folder Folder id for move (0 is No folder, -1 none chosen).
+	 * @param string            $tag    Tag for add_tag and remove_tag.
+	 * @return array{done:int[],failed:array<int,array<string,mixed>>}|\WP_Error
 	 */
-	public static function args(): array {
-		return array(
-			'ids'       => array(
-				'type'     => 'array',
-				'required' => true,
-				'minItems' => 1,
-				'maxItems' => self::MAX_IDS,
-				'items'    => array(
-					'type'    => 'integer',
-					'minimum' => 1,
-				),
-			),
-			'action'    => array(
-				'type'     => 'string',
-				'required' => true,
-				'enum'     => self::ACTIONS,
-			),
-			'folder_id' => array(
-				'type'    => 'integer',
-				'minimum' => 0,
-			),
-			'tag'       => array( 'type' => 'string' ),
-		);
-	}
+	public static function run( string $action, array $ids, int $folder = -1, string $tag = '' ) {
+		if ( ! in_array( $action, self::ACTIONS, true ) ) {
+			return new \WP_Error( 'hksm_bad_action', __( 'Choose a bulk action.', 'hooksmith' ), array( 'status' => 400 ) );
+		}
+		// Ascending ids make the outcome predictable: when two selected snippets clash, the first one wins.
+		$ids = array_values( array_unique( array_map( 'intval', $ids ) ) );
+		sort( $ids );
+		if ( ! $ids || count( $ids ) > self::MAX_IDS || $ids[0] < 1 ) {
+			/* translators: %d: maximum number of snippets. */
+			return new \WP_Error( 'hksm_bad_ids', sprintf( __( 'Choose between 1 and %d snippets.', 'hooksmith' ), self::MAX_IDS ), array( 'status' => 400 ) );
+		}
 
-	/**
-	 * POST /snippets/bulk.
-	 *
-	 * @param \WP_REST_Request<array<string,mixed>> $request Request.
-	 * @return \WP_REST_Response|\WP_Error
-	 */
-	public static function handle( \WP_REST_Request $request ) {
-		$action = (string) $request['action'];
-		$folder = 0;
-		$tag    = '';
-
-		if ( 'move' === $action ) {
-			$folder = $request->has_param( 'folder_id' ) ? (int) $request['folder_id'] : -1;
-			if ( 0 !== $folder && ! Folders::exists( $folder ) ) {
-				return new \WP_Error( 'hksm_bad_folder', __( 'That folder does not exist.', 'hooksmith' ), array( 'status' => 400 ) );
-			}
+		if ( 'move' === $action && 0 !== $folder && ! Folders::exists( $folder ) ) {
+			return new \WP_Error( 'hksm_bad_folder', __( 'That folder does not exist.', 'hooksmith' ), array( 'status' => 400 ) );
 		}
 		if ( 'add_tag' === $action || 'remove_tag' === $action ) {
-			$tags = Snippets::normalize_tags( array( (string) $request['tag'] ) );
+			$tags = Snippets::normalize_tags( array( $tag ) );
 			if ( is_wp_error( $tags ) ) {
 				return $tags;
 			}
@@ -82,10 +59,6 @@ final class Bulk {
 			}
 			$tag = $tags[0];
 		}
-
-		// Ascending ids make the outcome predictable: when two selected snippets clash, the first one wins.
-		$ids = array_values( array_unique( array_map( 'intval', (array) $request['ids'] ) ) );
-		sort( $ids );
 
 		$done   = array();
 		$failed = array();
@@ -103,11 +76,9 @@ final class Bulk {
 		}
 
 		Store::rebuild_manifest();
-		return new \WP_REST_Response(
-			array(
-				'done'   => $done,
-				'failed' => $failed,
-			)
+		return array(
+			'done'   => $done,
+			'failed' => $failed,
 		);
 	}
 

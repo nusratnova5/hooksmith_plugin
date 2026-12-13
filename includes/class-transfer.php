@@ -35,10 +35,6 @@ final class Transfer {
 	 */
 	const MAX_SNIPPETS = 200;
 
-	/**
-	 * Largest import request body, whatever post_max_size allows: 8 MB.
-	 */
-	const REQUEST_CAP = 8388608;
 
 	/**
 	 * Most ids in one export.
@@ -46,45 +42,23 @@ final class Transfer {
 	const MAX_IDS = 500;
 
 	/**
-	 * Largest import request body: the smaller of 8 MB and 80% of post_max_size (0 means no PHP limit).
-	 *
-	 * @param string|null $post_max_size A post_max_size value; null reads the PHP setting.
+	 * Largest import file this server accepts.
 	 */
-	public static function import_request_max( ?string $post_max_size = null ): int {
-		$bytes = (int) wp_convert_hr_to_bytes( null === $post_max_size ? (string) ini_get( 'post_max_size' ) : $post_max_size );
-		return $bytes > 0 ? (int) min( self::REQUEST_CAP, (int) floor( $bytes * 0.8 ) ) : self::REQUEST_CAP;
+	public static function max_file_bytes(): int {
+		return (int) min( self::MAX_FILE_BYTES, wp_max_upload_size() );
 	}
 
 	/**
-	 * Export route args.
+	 * The export document for some snippets.
 	 *
-	 * @return array<string,array<string,mixed>>
+	 * @param array<int,mixed> $ids Snippet ids.
+	 * @return array<string,mixed>|\WP_Error
 	 */
-	public static function export_args(): array {
-		return array(
-			'ids' => array(
-				'type'     => 'string',
-				'required' => true,
-				'pattern'  => '^\d+(,\d+)*$',
-			),
-		);
-	}
-
-	/**
-	 * GET /snippets/export?ids=1,2,3.
-	 *
-	 * @param \WP_REST_Request<array<string,mixed>> $request Request.
-	 * @return \WP_REST_Response|\WP_Error
-	 */
-	public static function export( \WP_REST_Request $request ) {
-		$ids = array_values( array_unique( array_map( 'intval', explode( ',', (string) $request['ids'] ) ) ) );
-		if ( count( $ids ) > self::MAX_IDS ) {
-			return new \WP_Error(
-				'hksm_bad_ids',
-				/* translators: %d: maximum number of snippets. */
-				sprintf( __( 'Export at most %d snippets at a time.', 'hooksmith' ), self::MAX_IDS ),
-				array( 'status' => 400 )
-			);
+	public static function export_document( array $ids ) {
+		$ids = array_values( array_unique( array_map( 'intval', $ids ) ) );
+		if ( ! $ids || count( $ids ) > self::MAX_IDS ) {
+			/* translators: %d: maximum number of snippets. */
+			return new \WP_Error( 'hksm_bad_ids', sprintf( __( 'Export between 1 and %d snippets at a time.', 'hooksmith' ), self::MAX_IDS ), array( 'status' => 400 ) );
 		}
 
 		// Measure before loading any code, so an oversized export never fills PHP's memory.
@@ -92,10 +66,19 @@ final class Transfer {
 			return self::too_large();
 		}
 		$document = self::document( Store::get_many( $ids ) );
-		if ( strlen( (string) wp_json_encode( $document, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) ) > self::MAX_FILE_BYTES ) {
+		if ( strlen( self::encode( $document ) ) > self::MAX_FILE_BYTES ) {
 			return self::too_large();
 		}
-		return new \WP_REST_Response( $document );
+		return $document;
+	}
+
+	/**
+	 * The text of an export file.
+	 *
+	 * @param array<string,mixed> $document Export document.
+	 */
+	public static function encode( array $document ): string {
+		return (string) wp_json_encode( $document, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
 	}
 
 	/**
@@ -133,21 +116,16 @@ final class Transfer {
 	}
 
 	/**
-	 * POST /snippets/import: one batch of the snippets chosen in the browser's preview.
+	 * The snippet entries of an export file's text.
 	 *
-	 * @param \WP_REST_Request<array<string,mixed>> $request Request.
-	 * @return \WP_REST_Response|\WP_Error
+	 * @param string $json File contents.
+	 * @return array<int,mixed>|\WP_Error
 	 */
-	public static function import( \WP_REST_Request $request ) {
-		if ( strlen( $request->get_body() ) > self::import_request_max() ) {
-			return new \WP_Error(
-				'hksm_import_too_large',
-				__( 'This import request is larger than the server accepts. Import fewer snippets at a time.', 'hooksmith' ),
-				array( 'status' => 413 )
-			);
+	public static function parse( string $json ) {
+		if ( strlen( $json ) > self::MAX_FILE_BYTES ) {
+			return new \WP_Error( 'hksm_import_too_large', __( 'The file is larger than 10 MB.', 'hooksmith' ), array( 'status' => 413 ) );
 		}
-
-		$body = $request->get_json_params();
+		$body = json_decode( $json, true );
 		if ( ! is_array( $body ) || self::FORMAT !== ( $body['format'] ?? null ) || ! in_array( $body['version'] ?? null, self::READS, true ) || ! isset( $body['snippets'] ) || ! is_array( $body['snippets'] ) || ! wp_is_numeric_array( $body['snippets'] ) ) {
 			return new \WP_Error( 'hksm_bad_format', __( 'This is not a Hooksmith export file.', 'hooksmith' ), array( 'status' => 400 ) );
 		}
@@ -159,10 +137,19 @@ final class Transfer {
 				array( 'status' => 400 )
 			);
 		}
+		return array_values( $body['snippets'] );
+	}
 
+	/**
+	 * Save each entry as a new snippet, switched off.
+	 *
+	 * @param array<int,mixed> $items Entries from parse(). Keys are reported back as the index.
+	 * @return array{created:array<int,array<string,mixed>>,failed:array<int,array<string,mixed>>}
+	 */
+	public static function import( array $items ): array {
 		$created = array();
 		$failed  = array();
-		foreach ( array_values( $body['snippets'] ) as $index => $item ) {
+		foreach ( $items as $index => $item ) {
 			$result = self::import_one( $item );
 			if ( is_wp_error( $result ) ) {
 				$data     = $result->get_error_data();
@@ -185,11 +172,9 @@ final class Transfer {
 		}
 
 		Store::rebuild_manifest();
-		return new \WP_REST_Response(
-			array(
-				'created' => $created,
-				'failed'  => $failed,
-			)
+		return array(
+			'created' => $created,
+			'failed'  => $failed,
 		);
 	}
 

@@ -23,7 +23,6 @@ final class Admin {
 	 */
 	public static function register(): void {
 		add_action( 'admin_menu', array( self::class, 'menu' ) );
-		add_action( 'admin_enqueue_scripts', array( self::class, 'enqueue' ) );
 		add_action( 'admin_notices', array( self::class, 'notices' ) );
 	}
 
@@ -42,46 +41,10 @@ final class Admin {
 	}
 
 	/**
-	 * Mount point for the React app.
+	 * The page.
 	 */
 	public static function render(): void {
-		echo '<div class="wrap"><div id="hooksmith-root"></div></div>';
-	}
-
-	/**
-	 * Load the app on its own page only.
-	 *
-	 * @param string $hook_suffix Current admin page.
-	 */
-	public static function enqueue( $hook_suffix ): void {
-		if ( 'toplevel_page_' . self::SLUG !== $hook_suffix ) {
-			return;
-		}
-		$asset_file = HKSM_DIR . 'build/index.asset.php';
-		if ( ! file_exists( $asset_file ) ) {
-			return;
-		}
-		$asset = require $asset_file;
-
-		wp_enqueue_script( 'hooksmith-admin', plugins_url( 'build/index.js', HKSM_FILE ), $asset['dependencies'], $asset['version'], true );
-		wp_set_script_translations( 'hooksmith-admin', 'hooksmith', HKSM_DIR . 'languages' );
-		wp_add_inline_script(
-			'hooksmith-admin',
-			'window.hooksmithData = ' . wp_json_encode(
-				array(
-					'safeModeUrl'      => Runner::safe_mode_url(),
-					'importRequestMax' => Transfer::import_request_max(),
-					'blogId'           => get_current_blog_id(),
-				)
-			) . ';',
-			'before'
-		);
-
-		wp_enqueue_style( 'wp-components' );
-		if ( file_exists( HKSM_DIR . 'build/style-index.css' ) ) {
-			wp_enqueue_style( 'hooksmith-admin', plugins_url( 'build/style-index.css', HKSM_FILE ), array( 'wp-components' ), $asset['version'] );
-			wp_style_add_data( 'hooksmith-admin', 'rtl', 'replace' );
-		}
+		echo '<div class="wrap"><h1>' . esc_html__( 'Hooksmith', 'hooksmith' ) . '</h1></div>';
 	}
 
 	/**

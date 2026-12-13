@@ -36,7 +36,6 @@ require_once HKSM_DIR . 'includes/class-folders.php';
 require_once HKSM_DIR . 'includes/class-compiler.php';
 require_once HKSM_DIR . 'includes/class-runner.php';
 require_once HKSM_DIR . 'includes/class-snippets.php';
-require_once HKSM_DIR . 'includes/class-rest.php';
 require_once HKSM_DIR . 'includes/class-bulk.php';
 require_once HKSM_DIR . 'includes/class-transfer.php';
 require_once HKSM_DIR . 'includes/class-review.php';
@@ -354,7 +353,6 @@ add_action( 'init', __NAMESPACE__ . '\load_textdomain' );
 add_action( 'admin_init', __NAMESPACE__ . '\maybe_upgrade' );
 add_filter( 'pre_update_option_active_plugins', __NAMESPACE__ . '\keep_first' ); // Site lists only, never active_sitewide_plugins.
 add_action( 'wp_initialize_site', __NAMESPACE__ . '\on_new_site', 20 );
-add_action( 'rest_api_init', array( Rest::class, 'register' ) );
 add_filter( 'wpmu_drop_tables', array( Store::class, 'drop_tables' ) );
 add_filter( 'wpmu_drop_tables', array( Revisions::class, 'drop_tables' ) );
 if ( is_admin() ) {
