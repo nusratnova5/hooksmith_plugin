@@ -12,7 +12,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
- * GET /snippets/export and POST /snippets/import. The file never holds ids, status, hashes, errors, dates or
+ * The export file never holds ids, status, hashes, errors, dates or
  * secrets. Imports always arrive switched off and go through Snippets::save(), like any new snippet.
  */
 final class Transfer {
@@ -26,7 +26,7 @@ final class Transfer {
 	const READS = array( 1, 2 );
 
 	/**
-	 * Largest export, and largest import file the browser accepts: 10 MB.
+	 * Largest export, and largest import file accepted: 10 MB.
 	 */
 	const MAX_FILE_BYTES = 10485760;
 

@@ -11,7 +11,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-// phpcs:disable WordPress.DB.DirectDatabaseQuery -- Custom table, read only by the admin's REST routes.
+// phpcs:disable WordPress.DB.DirectDatabaseQuery -- Custom table, read only by the admin screens.
 
 /**
  * Revision storage. History is secondary: nothing here may stop a snippet from being saved, so database errors

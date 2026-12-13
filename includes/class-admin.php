@@ -12,7 +12,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
- * Admin shell for the React app.
+ * The admin menu, assets, notices, and which screen to show.
  */
 final class Admin {
 

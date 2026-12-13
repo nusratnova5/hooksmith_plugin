@@ -1,6 +1,6 @@
 <?php
 /**
- * Bulk actions on several snippets: POST /snippets/bulk.
+ * Bulk actions on several snippets.
  *
  * @package Hooksmith
  */
@@ -13,8 +13,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /**
  * Enable, disable, move, tag, untag or delete several snippets in one request. Each id is handled on its own
- * and reported; the manifest is rebuilt once at the end. Export is not here: it changes nothing and has its
- * own route.
+ * and reported; the manifest is rebuilt once at the end. Export is not here: it changes nothing and is handled
+ * on its own.
  */
 final class Bulk {
 

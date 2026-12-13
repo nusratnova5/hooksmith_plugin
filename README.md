@@ -7,38 +7,32 @@ Code snippets for WordPress: PHP, CSS, JS and HTML snippets compiled to integrit
 - `includes/class-store.php`: the `{prefix}hksm_snippets` table, CRUD, and the autoloaded `hksm_manifest` option (only what the runtime needs, no code). A missing or damaged manifest (after a database restore, say) is rebuilt on the next request.
 - `includes/class-compiler.php`: every snippet becomes `uploads/hooksmith/{id}-{hash12}.php`. PHP code is wrapped in a closure and syntax-checked by including a temp file. Other types are exported as inert strings. Writes are atomic. Bump `Compiler::VERSION` whenever the generated file changes: every snippet is then recompiled on the next `admin_init`. `test_compiled_output_is_pinned_to_the_compiler_version` fails when the output changes without a bump; record the new hash under the new version.
 - `includes/class-runner.php`: runs when the plugin file loads. Verifies each file's SHA-256 (restores tampered or missing files from the DB; a snippet whose code no longer compiles is switched off instead of retried on every request), attaches placements, and isolates errors. `\Error` and fatals disable a snippet (including a fatal in another file whose stack trace leads back to a snippet); `\Exception` is only recorded.
-- `includes/class-rest.php`: `hooksmith/v1` routes for the admin app.
-- `includes/class-revisions.php`: the `{prefix}hksm_revisions` table. `Rest::save()` keeps the newest 20 versions (code, type, placements, author, time) of each snippet; the editor's History window reads them. Never read on the front end.
-- `includes/class-conditions.php`: a snippet's conditions (Where, Who, Specific pages, Specific URLs). Saved as a JSON column and checked on save (`Rest::save()`); copied in compact form into the manifest only for snippets that have them, and checked in memory inside each hook, shortcode and CSS/JS group callback. A check that fails for any reason doesn't match: the snippet doesn't run and gets one warning. Export carries pages by post type and path, never by id.
-- `includes/class-admin.php`: menu page, assets, notices.
-- `src/`: React + CodeMirror 6 admin app, built into `build/`.
+- `includes/class-snippets.php`: validating, saving, duplicating and deleting snippets, and their history. `class-bulk.php`, `class-transfer.php` and `class-folders.php` do what their names say.
+- `includes/class-revisions.php`: the `{prefix}hksm_revisions` table. `Snippets::save()` keeps the newest 20 versions (code, type, placements, author, time) of each snippet; the History box under the editor reads them. Never read on the front end.
+- `includes/class-conditions.php`: a snippet's conditions (Where, Who, Specific pages, Specific URLs). Saved as a JSON column and checked on save (`Snippets::save()`); copied in compact form into the manifest only for snippets that have them, and checked in memory inside each hook, shortcode and CSS/JS group callback. A check that fails for any reason doesn't match: the snippet doesn't run and gets one warning. Export carries pages by post type and path, never by id.
+- `includes/class-admin.php`: the menu, assets and notices, and which screen to show.
+- `includes/class-actions.php`: everything that changes data. Every action checks the capability and a nonce, then redirects (Post/Redirect/Get).
+- `includes/class-list-table.php`, `class-form.php`, `class-screens.php`: the list, the add/edit form, and the Folders and Import screens.
+- `assets/js/admin.js`, `assets/css/admin.css`: jQuery for the code editor, placement rows, page search, confirmations, the unsaved-changes warning and the draft copy.
 
 Front-end requests run no database queries: the manifest is autoloaded and files are opcache-cached.
 
+## Screens
+
+| Screen (`admin.php?page=`) | What it does |
+|---|---|
+| `hooksmith` | The list: filters, search, sorting, on/off, bulk actions, export, the Safe Mode link. With `&id=` it edits one snippet and shows its history |
+| `hooksmith-new` | Add a snippet |
+| `hooksmith-folders` | Add, rename and delete folders |
+| `hooksmith-import` | Upload an export file, pick snippets, import them switched off |
+
 ## Setup
 
-Requirements: PHP 8.3+, WordPress 6.6+, and the PHP extensions tokenizer and mbstring. Development uses PHP 8.x, Composer 2, Node 20+, and a local MySQL.
+Requirements: PHP 8.3+, WordPress 6.6+, and the PHP extensions tokenizer and mbstring.
 
-```bash
-composer install
-npm install
-npm run build
-php tests/bin/create-test-db.php
-```
+There is nothing to install or build: copy the folder into `wp-content/plugins` and activate it. The JavaScript and CSS are written by hand and served as they are.
 
-`create-test-db.php` reads the site's `wp-config.php` credentials and creates the `hooksmith_tests` database. The tests never touch the site database. Uploads go to `sys_get_temp_dir()/hksm-tests-uploads`.
-
-## Commands
-
-| Command | What it does |
-|---|---|
-| `composer test` | PHPUnit integration tests (single site) |
-| `composer test:ms` | the same suite as multisite |
-| `composer lint` | PHPCS (WordPress-Extra + WordPress-Security) on shipped PHP |
-| `composer stan` | PHPStan level 6. Run `npm run build` first: it resolves `build/index.asset.php` |
-| `npm run test:js` | Vitest unit tests for `src/utils.js` |
-| `npm run build` / `npm start` | production build / watch mode |
-| `npx wp-scripts lint-js src` | ESLint for the admin app |
+The tests and code checkers live in a separate folder, `hooksmith-tests`, outside the plugin.
 
 ## Changes in Phase 2c (read before upgrading)
 
@@ -74,7 +68,7 @@ On upgrade, every existing PHP snippet that returns a value at its own level and
 - **Root runs first:** Hooksmith keeps itself first in each site's `active_plugins`, so Root snippets run before other plugins load. Other plugins' functions aren't available there yet: use Plugins loaded for that. Network-active plugins and mu-plugins always load earlier. `active_sitewide_plugins` is never changed.
 - **Warnings are recorded:** the first warning, notice or deprecation a snippet raises in a request is shown on the snippet, which stays on. The same warning again causes no database write. Every error still reaches any error handler installed before Hooksmith, unchanged.
 - **Save rules:**
-  - CSS, JS and HTML can't be placed on hooks that run before the page prints (`init`, `wp_loaded`, `template_redirect`, `wp_ajax_*`, `rest_*` and others; the list is `Rest::NON_OUTPUT_HOOKS`).
+  - CSS, JS and HTML can't be placed on hooks that run before the page prints (`init`, `wp_loaded`, `template_redirect`, `wp_ajax_*`, `rest_*` and others; the list is `Snippets::NON_OUTPUT_HOOKS`).
   - A shortcode name that WordPress, the theme or another plugin registered is refused.
   - Duplicate placements are merged.
   - One pasted `<style>`/`<script>` wrapper is removed; a wrapper with attributes that would be lost is refused.
@@ -90,7 +84,7 @@ Safe Mode stops every snippet from running, without needing to log in. Turn it o
 - **Secret link:** any URL with `?hksm_safe_mode=<key>`. The admin page shows the link with Copy and Regenerate buttons. A valid key sets an HttpOnly, SameSite=Lax cookie for one hour (an HMAC of the key, never the key), so you can browse wp-admin and fix things. `?hksm_safe_mode=off` clears it. When a snippet causes a fatal error, admins also see this link on WordPress's error page (nobody else does).
 - **Constant:** add `define( 'HKSM_SAFE_MODE', true );` to `wp-config.php`.
 
-Snippets also never run on Hooksmith's own admin page or REST routes, so a broken snippet can't break the editor used to fix it.
+Snippets also never run on Hooksmith's own admin pages, so a broken snippet can't break the editor used to fix it.
 
 If you've lost the link, the key is the `hksm_safe_mode_key` option. Use the constant instead if you can't reach the database.
 

@@ -353,7 +353,7 @@ final class Snippets {
 
 	/**
 	 * Review notes for a row: the stored ones, plus shortcode_clash while an enabled snippet's shortcode name is
-	 * registered by WordPress, the theme or another plugin (snippets don't run on Hooksmith's own routes).
+	 * registered by WordPress, the theme or another plugin (snippets don't run on Hooksmith's own pages).
 	 *
 	 * @param array<string,mixed> $row Store row.
 	 * @return string[]
@@ -908,7 +908,7 @@ final class Snippets {
 	}
 
 	/**
-	 * A revision as the admin app gets it.
+	 * A revision as the admin screens use it.
 	 *
 	 * @param array<string,mixed> $revision Revision row.
 	 * @param bool                $current  Whether it is what the snippet holds now.
