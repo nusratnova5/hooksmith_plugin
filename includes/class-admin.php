@@ -19,6 +19,13 @@ final class Admin {
 	const SLUG = 'hooksmith';
 
 	/**
+	 * A save the request refused: array{error:\WP_Error,input:array}.
+	 *
+	 * @var array<string,mixed>|null
+	 */
+	private static $refused = null;
+
+	/**
 	 * Hook up the admin screens.
 	 */
 	public static function register(): void {
@@ -68,21 +75,48 @@ final class Admin {
 			echo $result['body']; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- A JSON file download.
 			exit;
 		}
+		self::$refused = $result;
 	}
 
 	/**
 	 * The page.
 	 */
 	public static function render(): void {
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Which screen to show.
+		$page = isset( $_GET['page'] ) ? sanitize_key( $_GET['page'] ) : '';
+		$id   = isset( $_GET['id'] ) ? (int) $_GET['id'] : 0;
+		// phpcs:enable
+		$row = self::SLUG === $page && $id ? Store::get( $id ) : null;
+
+		if ( $row ) {
+			$heading = __( 'Edit Snippet', 'hooksmith' );
+		} elseif ( 'hooksmith-new' === $page ) {
+			$heading = __( 'Add New Snippet', 'hooksmith' );
+		} else {
+			$heading = __( 'Snippets', 'hooksmith' );
+		}
+
 		echo '<div class="wrap">';
-		echo '<h1 class="wp-heading-inline">' . esc_html__( 'Snippets', 'hooksmith' ) . '</h1> ';
+		echo '<h1 class="wp-heading-inline">' . esc_html( $heading ) . '</h1> ';
 		echo '<a class="page-title-action" href="' . esc_url( Actions::url( 'hooksmith-new' ) ) . '">' . esc_html__( 'Add New', 'hooksmith' ) . '</a>';
 		echo '<hr class="wp-header-end">';
 		foreach ( Actions::take_flashes() as $flash ) {
 			wp_admin_notice( esc_html( $flash['message'] ), array( 'type' => $flash['type'] ) );
 		}
-		self::render_list();
+
+		// A refused save always shows the form again, even if the snippet is gone: the code must not be lost.
+		if ( $row || self::$refused || 'hooksmith-new' === $page ) {
+			Form::render( $row, self::$refused );
+		} else {
+			if ( self::SLUG === $page && $id ) {
+				wp_admin_notice( esc_html__( 'That snippet no longer exists.', 'hooksmith' ), array( 'type' => 'error' ) );
+			}
+			if ( self::SLUG === $page ) {
+				self::render_list();
+			}
+		}
 		echo '</div>';
+		self::$refused = null;
 	}
 
 	/**

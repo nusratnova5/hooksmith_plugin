@@ -94,13 +94,63 @@ final class Actions {
 	 *                                         the page.
 	 */
 	public static function handle( string $page, array $get, array $post, array $files = array(), string $method = 'GET' ) {
-		if ( Admin::SLUG !== $page ) {
+		if ( Admin::SLUG !== $page && 'hooksmith-new' !== $page ) {
 			return null;
 		}
-		if ( 'POST' === $method ) {
-			return isset( $post['hksm_regenerate'] ) ? self::regenerate_key( $post ) : null;
+		$id = Admin::SLUG === $page ? (int) ( $get['id'] ?? 0 ) : 0;
+		if ( 'POST' !== $method ) {
+			return Admin::SLUG === $page ? self::list_action( $get ) : null;
 		}
-		return self::list_action( $get );
+		if ( ! $post && ! $files ) {
+			// PHP drops a body larger than post_max_size without saying so.
+			self::flash( 'error', __( 'The form was larger than the server accepts, so nothing was saved.', 'hooksmith' ) );
+			return self::url( $page, $id ? array( 'id' => $id ) : array() );
+		}
+		if ( isset( $post['hksm_save'] ) ) {
+			return self::save( $id, $post );
+		}
+		return isset( $post['hksm_regenerate'] ) ? self::regenerate_key( $post ) : null;
+	}
+
+	/**
+	 * Save the add/edit form.
+	 *
+	 * @param int                 $id   Snippet id, 0 for a new one.
+	 * @param array<string,mixed> $post Form fields.
+	 * @return string|array<string,mixed> Where to go, or the refusal with what was typed.
+	 */
+	private static function save( int $id, array $post ) {
+		self::check( 'hksm_save_' . $id, $post );
+		$input = Form::input( $post );
+		$row   = $id ? Snippets::update( $id, $input ) : Snippets::create( $input );
+		if ( is_wp_error( $row ) ) {
+			return array(
+				'error' => $row,
+				'input' => $input,
+			);
+		}
+
+		$notices = (array) ( $row['notices'] ?? array() );
+		$text    = array( __( 'Snippet saved.', 'hooksmith' ) );
+		if ( in_array( 'wrapper_removed', $notices, true ) ) {
+			$text[] = 'js' === $row['type']
+				? __( 'Removed the outer <script> tags. Hooksmith adds them when it prints the JS.', 'hooksmith' )
+				: __( 'Removed the outer <style> tags. Hooksmith adds them when it prints the CSS.', 'hooksmith' );
+		}
+		if ( in_array( 'placements_merged', $notices, true ) ) {
+			$text[] = __( 'Removed a duplicate placement.', 'hooksmith' );
+		}
+		self::flash( 'success', implode( ' ', $text ) );
+		if ( in_array( 'history_failed', $notices, true ) ) {
+			self::flash( 'warning', __( "The snippet was saved, but this version couldn't be added to its history.", 'hooksmith' ) );
+		}
+		return self::url(
+			Admin::SLUG,
+			array(
+				'id'         => $row['id'],
+				'hksm_saved' => 1,
+			)
+		);
 	}
 
 	/**
