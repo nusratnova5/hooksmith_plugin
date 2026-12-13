@@ -32,15 +32,15 @@ final class Review {
 		$hooks      = array_column( $placements, 'hook' );
 		$reasons    = array();
 
-		if ( null !== Rest::refused_output_hook( $type, $placements ) ) {
+		if ( null !== Snippets::refused_output_hook( $type, $placements ) ) {
 			$reasons[] = 'output_hook';
 		}
 		// Only a wrapper a save would remove: one with attributes is refused on save, and that error explains it.
-		$unwrapped = Rest::strip_wrapper( $type, $code );
+		$unwrapped = Snippets::strip_wrapper( $type, $code );
 		if ( is_array( $unwrapped ) && $unwrapped['stripped'] ) {
 			$reasons[] = 'wrapper';
 		}
-		if ( Rest::merge_placements( $placements )[1] ) {
+		if ( Snippets::merge_placements( $placements )[1] ) {
 			$reasons[] = 'duplicate';
 		}
 		if ( 'php' === $type && array_diff( $hooks, array( '@root' ) ) && Compiler::returns_value( $code ) ) {
@@ -89,7 +89,7 @@ final class Review {
 	public static function after_save( array $row ): void {
 		$id    = (int) $row['id'];
 		$notes = self::all();
-		$keep  = null !== Rest::refused_output_hook( (string) $row['type'], array_values( (array) $row['placements'] ) ) ? array( 'output_hook' ) : array();
+		$keep  = null !== Snippets::refused_output_hook( (string) $row['type'], array_values( (array) $row['placements'] ) ) ? array( 'output_hook' ) : array();
 		if ( Conditions::missing_count( (array) ( $row['conditions'] ?? array() ) )[0] > 0 ) {
 			$keep[] = 'pages_missing';
 		}

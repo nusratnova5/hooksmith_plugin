@@ -13,7 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /**
  * GET /snippets/export and POST /snippets/import. The file never holds ids, status, hashes, errors, dates or
- * secrets. Imports always arrive switched off and go through Rest::save(), like any new snippet.
+ * secrets. Imports always arrive switched off and go through Snippets::save(), like any new snippet.
  */
 final class Transfer {
 
@@ -200,7 +200,7 @@ final class Transfer {
 	 * @return array<string,mixed>|\WP_Error The saved row, with its save notices.
 	 */
 	private static function import_one( $item ) {
-		$params = Rest::validate_snippet( $item );
+		$params = Snippets::validate_snippet( $item );
 		if ( is_wp_error( $params ) ) {
 			return $params;
 		}
@@ -215,7 +215,7 @@ final class Transfer {
 		}
 		$params['enabled'] = false;
 
-		$row = Rest::save( null, $params, false );
+		$row = Snippets::save( null, $params, false );
 		return $row;
 	}
 

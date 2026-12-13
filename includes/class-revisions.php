@@ -123,7 +123,7 @@ final class Revisions {
 			return null;
 		}
 		$placements        = json_decode( (string) $row['placements'], true );
-		$row['placements'] = Rest::normalize_placements( is_array( $placements ) ? $placements : array() );
+		$row['placements'] = Snippets::normalize_placements( is_array( $placements ) ? $placements : array() );
 		return $row;
 	}
 
@@ -155,7 +155,7 @@ final class Revisions {
 	 * @param mixed $placements Placements.
 	 */
 	private static function placements_json( $placements ): string {
-		return (string) wp_json_encode( Rest::normalize_placements( (array) $placements ) );
+		return (string) wp_json_encode( Snippets::normalize_placements( (array) $placements ) );
 	}
 
 	/**

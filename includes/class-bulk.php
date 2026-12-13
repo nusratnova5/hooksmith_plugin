@@ -73,7 +73,7 @@ final class Bulk {
 			}
 		}
 		if ( 'add_tag' === $action || 'remove_tag' === $action ) {
-			$tags = Rest::normalize_tags( array( (string) $request['tag'] ) );
+			$tags = Snippets::normalize_tags( array( (string) $request['tag'] ) );
 			if ( is_wp_error( $tags ) ) {
 				return $tags;
 			}
@@ -130,14 +130,14 @@ final class Bulk {
 			case 'enable':
 			case 'disable':
 				// The same path as a single toggle: enabling runs the name-clash and shortcode checks.
-				$saved = Rest::save( $row, array( 'enabled' => 'enable' === $action ), false );
+				$saved = Snippets::save( $row, array( 'enabled' => 'enable' === $action ), false );
 				return is_wp_error( $saved ) ? $saved : true;
 
 			case 'move':
 				return self::write( $id, array( 'folder_id' => $folder ) );
 
 			case 'add_tag':
-				$tags = Rest::normalize_tags( array_merge( $row['tags'], array( $tag ) ) );
+				$tags = Snippets::normalize_tags( array_merge( $row['tags'], array( $tag ) ) );
 				return is_wp_error( $tags ) ? $tags : self::write( $id, array( 'tags' => $tags ) );
 
 			case 'remove_tag':

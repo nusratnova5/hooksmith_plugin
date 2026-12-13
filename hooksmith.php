@@ -35,6 +35,7 @@ require_once HKSM_DIR . 'includes/class-store.php';
 require_once HKSM_DIR . 'includes/class-folders.php';
 require_once HKSM_DIR . 'includes/class-compiler.php';
 require_once HKSM_DIR . 'includes/class-runner.php';
+require_once HKSM_DIR . 'includes/class-snippets.php';
 require_once HKSM_DIR . 'includes/class-rest.php';
 require_once HKSM_DIR . 'includes/class-bulk.php';
 require_once HKSM_DIR . 'includes/class-transfer.php';
