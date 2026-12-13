@@ -94,7 +94,7 @@ final class Actions {
 	 *                                         the page.
 	 */
 	public static function handle( string $page, array $get, array $post, array $files = array(), string $method = 'GET' ) {
-		if ( Admin::SLUG !== $page && 'hooksmith-new' !== $page ) {
+		if ( ! in_array( $page, Runner::OWN_PAGES, true ) ) {
 			return null;
 		}
 		$id = Admin::SLUG === $page ? (int) ( $get['id'] ?? 0 ) : 0;
@@ -106,10 +106,45 @@ final class Actions {
 			self::flash( 'error', __( 'The form was larger than the server accepts, so nothing was saved.', 'hooksmith' ) );
 			return self::url( $page, $id ? array( 'id' => $id ) : array() );
 		}
+		if ( 'hooksmith-folders' === $page ) {
+			return isset( $post['hksm_folder'] ) ? self::folder( $post ) : null;
+		}
 		if ( isset( $post['hksm_save'] ) ) {
 			return self::save( $id, $post );
 		}
 		return isset( $post['hksm_regenerate'] ) ? self::regenerate_key( $post ) : null;
+	}
+
+	/**
+	 * Create, rename or delete a folder.
+	 *
+	 * @param array<string,mixed> $post Form fields.
+	 */
+	private static function folder( array $post ): string {
+		self::check( 'hksm_folders', $post );
+		$do   = sanitize_key( $post['hksm_folder'] );
+		$id   = (int) ( $post['folder_id'] ?? 0 );
+		$name = (string) ( $post['name'] ?? '' );
+
+		if ( 'create' === $do ) {
+			$result  = Folders::create( $name );
+			$message = __( 'Folder added.', 'hooksmith' );
+		} elseif ( 'rename' === $do ) {
+			$result  = Folders::rename( $id, $name );
+			$message = __( 'Folder renamed.', 'hooksmith' );
+		} elseif ( 'delete' === $do ) {
+			$result  = Folders::delete( $id );
+			$message = __( 'Folder deleted.', 'hooksmith' );
+		} else {
+			return self::url( 'hooksmith-folders' );
+		}
+
+		if ( is_wp_error( $result ) ) {
+			self::flash( 'error', $result->get_error_message() );
+		} else {
+			self::flash( 'success', $message );
+		}
+		return self::url( 'hooksmith-folders' );
 	}
 
 	/**

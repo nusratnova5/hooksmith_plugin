@@ -162,6 +162,8 @@ final class Admin {
 			$heading = __( 'Edit Snippet', 'hooksmith' );
 		} elseif ( 'hooksmith-new' === $page ) {
 			$heading = __( 'Add New Snippet', 'hooksmith' );
+		} elseif ( 'hooksmith-folders' === $page ) {
+			$heading = __( 'Folders', 'hooksmith' );
 		} else {
 			$heading = __( 'Snippets', 'hooksmith' );
 		}
@@ -183,6 +185,8 @@ final class Admin {
 			}
 			if ( self::SLUG === $page ) {
 				self::render_list();
+			} elseif ( 'hooksmith-folders' === $page ) {
+				Screens::folders();
 			}
 		}
 		echo '</div>';

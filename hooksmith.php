@@ -38,6 +38,7 @@ require_once HKSM_DIR . 'includes/class-runner.php';
 require_once HKSM_DIR . 'includes/class-snippets.php';
 require_once HKSM_DIR . 'includes/class-actions.php';
 require_once HKSM_DIR . 'includes/class-form.php';
+require_once HKSM_DIR . 'includes/class-screens.php';
 require_once HKSM_DIR . 'includes/class-bulk.php';
 require_once HKSM_DIR . 'includes/class-transfer.php';
 require_once HKSM_DIR . 'includes/class-review.php';
