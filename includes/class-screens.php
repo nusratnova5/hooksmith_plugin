@@ -1,6 +1,6 @@
 <?php
 /**
- * The Folders screen.
+ * The Folders and Import screens.
  *
  * @package Hooksmith
  */
@@ -50,5 +50,160 @@ final class Screens {
 			echo '</form></td><td><a href="' . esc_url( $list ) . '">' . esc_html( number_format_i18n( $count ) ) . '</a></td></tr>';
 		}
 		echo '</tbody></table></div></div>';
+	}
+
+	/**
+	 * Upload form, preview of an uploaded file, or what was just imported.
+	 *
+	 * @param array{created:array<int,array<string,mixed>>,failed:array<int,array<string,mixed>>,titles:array<int,string>}|null $result What an import did.
+	 */
+	public static function import( ?array $result = null ): void {
+		if ( $result ) {
+			self::import_result( $result );
+			return;
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Which step to show.
+		if ( isset( $_GET['step'] ) && 'preview' === $_GET['step'] ) {
+			$items = self::held();
+			if ( null !== $items ) {
+				self::preview( $items );
+				return;
+			}
+			wp_admin_notice( esc_html__( 'The uploaded file is no longer held. Upload it again.', 'hooksmith' ), array( 'type' => 'warning' ) );
+		}
+		self::upload_form();
+	}
+
+	/**
+	 * Name of the option that holds an uploaded file between preview and import.
+	 */
+	public static function held_option(): string {
+		return 'hksm_import_' . get_current_user_id();
+	}
+
+	/**
+	 * The held entries, or null when there are none or they are over an hour old.
+	 *
+	 * @return array<int,mixed>|null
+	 */
+	public static function held(): ?array {
+		$held = get_option( self::held_option() );
+		if ( ! is_array( $held ) || ! isset( $held['items'], $held['time'] ) || (int) $held['time'] < time() - HOUR_IN_SECONDS ) {
+			delete_option( self::held_option() );
+			return null;
+		}
+		return (array) $held['items'];
+	}
+
+	/**
+	 * One text field of an entry from a file, which can hold anything.
+	 *
+	 * @param mixed  $item Entry.
+	 * @param string $key  Field.
+	 */
+	public static function item_text( $item, string $key ): string {
+		return is_array( $item ) && is_scalar( $item[ $key ] ?? null ) ? (string) $item[ $key ] : '';
+	}
+
+	/**
+	 * Choose a file.
+	 */
+	private static function upload_form(): void {
+		echo '<p>' . esc_html(
+			sprintf(
+				/* translators: 1: file size, 2: number of snippets. */
+				__( 'Choose a Hooksmith export file, up to %1$s and %2$d snippets. Imported snippets are switched off.', 'hooksmith' ),
+				size_format( Transfer::max_file_bytes() ),
+				Transfer::MAX_SNIPPETS
+			)
+		) . '</p>';
+		echo '<form method="post" enctype="multipart/form-data" action="' . esc_url( Actions::url( 'hooksmith-import' ) ) . '">';
+		wp_nonce_field( 'hksm_import' );
+		echo '<input type="file" name="file" accept=".json,application/json" required aria-label="' . esc_attr__( 'Export file', 'hooksmith' ) . '"> ';
+		echo '<button type="submit" class="button button-primary" name="hksm_import" value="upload">' . esc_html__( 'Upload', 'hooksmith' ) . '</button>';
+		echo '</form>';
+	}
+
+	/**
+	 * Tick the snippets to import.
+	 *
+	 * @param array<int,mixed> $items Entries.
+	 */
+	private static function preview( array $items ): void {
+		$existing = array();
+		foreach ( Store::all() as $row ) {
+			$existing += array( self::title_key( (string) $row['title'] ) => $row );
+		}
+
+		echo '<p>' . esc_html__( 'Imported snippets are switched off.', 'hooksmith' ) . '</p>';
+		echo '<form method="post" action="' . esc_url( Actions::url( 'hooksmith-import' ) ) . '">';
+		wp_nonce_field( 'hksm_import_confirm' );
+		echo '<table class="widefat striped"><thead><tr><th></th><th>' . esc_html__( 'Title', 'hooksmith' ) . '</th><th>' . esc_html__( 'Type', 'hooksmith' ) . '</th><th>' . esc_html__( 'Folder', 'hooksmith' ) . '</th></tr></thead><tbody>';
+		foreach ( $items as $index => $item ) {
+			$title = self::item_text( $item, 'title' );
+			$same  = $existing[ self::title_key( $title ) ] ?? null;
+
+			echo '<tr><td><input type="checkbox" name="pick[]" value="' . esc_attr( (string) $index ) . '" id="hksm-pick-' . esc_attr( (string) $index ) . '" checked></td>';
+			echo '<td><label for="hksm-pick-' . esc_attr( (string) $index ) . '">' . esc_html( '' !== $title ? $title : __( '(untitled)', 'hooksmith' ) ) . '</label>';
+			if ( $same && '' !== $title ) {
+				$text = $same['enabled']
+					/* translators: %d: snippet id. */
+					? __( 'A snippet with this title already exists (#%d, on).', 'hooksmith' )
+					/* translators: %d: snippet id. */
+					: __( 'A snippet with this title already exists (#%d, off).', 'hooksmith' );
+				echo '<p class="hksm-note">' . esc_html( sprintf( $text, $same['id'] ) ) . '</p>';
+			}
+			echo '</td><td>' . esc_html( strtoupper( self::item_text( $item, 'type' ) ) ) . '</td><td>' . esc_html( self::item_text( $item, 'folder' ) ) . '</td></tr>';
+		}
+		echo '</tbody></table><p><button type="submit" class="button button-primary" name="hksm_import" value="confirm">' . esc_html__( 'Import the ticked snippets', 'hooksmith' ) . '</button> ';
+		echo '<a class="button" href="' . esc_url( Actions::url( 'hooksmith-import' ) ) . '">' . esc_html__( 'Cancel', 'hooksmith' ) . '</a></p></form>';
+	}
+
+	/**
+	 * How two titles are compared.
+	 *
+	 * @param string $title Title.
+	 */
+	private static function title_key( string $title ): string {
+		return mb_strtolower( sanitize_text_field( $title ) );
+	}
+
+	/**
+	 * What was imported, and what was refused and why.
+	 *
+	 * @param array<string,mixed> $result From Transfer::import(), plus the titles by index.
+	 */
+	private static function import_result( array $result ): void {
+		$created = $result['created'];
+		$failed  = $result['failed'];
+		$title   = static function ( int $index ) use ( $result ): string {
+			$text = (string) ( $result['titles'][ $index ] ?? '' );
+			return '' !== $text ? $text : __( '(untitled)', 'hooksmith' );
+		};
+
+		/* translators: 1: number imported, 2: number that failed. */
+		echo '<p><strong>' . esc_html( sprintf( __( 'Imported: %1$d. Failed: %2$d.', 'hooksmith' ), count( $created ), count( $failed ) ) ) . '</strong></p>';
+		$lost = count( array_filter( $created, static fn( array $c ): bool => ! empty( $c['history_failed'] ) ) );
+		if ( $lost ) {
+			/* translators: %d: number of imported snippets. */
+			echo '<p class="hksm-note">' . esc_html( sprintf( _n( "Version history couldn't be saved for %d imported snippet.", "Version history couldn't be saved for %d imported snippets.", $lost, 'hooksmith' ), $lost ) ) . '</p>';
+		}
+		if ( $created ) {
+			echo '<h2>' . esc_html__( 'Imported', 'hooksmith' ) . '</h2><ul>';
+			foreach ( $created as $entry ) {
+				echo '<li><a href="' . esc_url( Actions::url( Admin::SLUG, array( 'id' => $entry['id'] ) ) ) . '">' . esc_html( $title( (int) $entry['index'] ) ) . '</a></li>';
+			}
+			echo '</ul>';
+		}
+		if ( $failed ) {
+			echo '<h2>' . esc_html__( 'Failed', 'hooksmith' ) . '</h2><ul>';
+			foreach ( $failed as $entry ) {
+				/* translators: %d: line number. */
+				$line = $entry['line'] ? ' ' . sprintf( __( '(line %d)', 'hooksmith' ), $entry['line'] ) : '';
+				echo '<li><strong>' . esc_html( $title( (int) $entry['index'] ) ) . '</strong>: ' . esc_html( $entry['message'] . $line ) . '</li>';
+			}
+			echo '</ul>';
+		}
+		echo '<p><a class="button" href="' . esc_url( Actions::url() ) . '">' . esc_html__( 'Back to the snippets', 'hooksmith' ) . '</a></p>';
 	}
 }

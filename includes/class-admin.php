@@ -19,11 +19,11 @@ final class Admin {
 	const SLUG = 'hooksmith';
 
 	/**
-	 * A save the request refused: array{error:\WP_Error,input:array}.
+	 * What the request's action left for the page to show: a refused save (error, input) or an import (result).
 	 *
 	 * @var array<string,mixed>|null
 	 */
-	private static $refused = null;
+	private static $state = null;
 
 	/**
 	 * Hook up the admin screens.
@@ -142,7 +142,7 @@ final class Admin {
 			echo $result['body']; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- A JSON file download.
 			exit;
 		}
-		self::$refused = $result;
+		self::$state = $result;
 	}
 
 	/**
@@ -164,6 +164,8 @@ final class Admin {
 			$heading = __( 'Add New Snippet', 'hooksmith' );
 		} elseif ( 'hooksmith-folders' === $page ) {
 			$heading = __( 'Folders', 'hooksmith' );
+		} elseif ( 'hooksmith-import' === $page ) {
+			$heading = __( 'Import', 'hooksmith' );
 		} else {
 			$heading = __( 'Snippets', 'hooksmith' );
 		}
@@ -177,7 +179,9 @@ final class Admin {
 		}
 
 		// A refused save always shows the form again, even if the snippet is gone: the code must not be lost.
-		if ( $row || self::$refused || 'hooksmith-new' === $page ) {
+		if ( 'hooksmith-import' === $page ) {
+			Screens::import( self::$state['result'] ?? null );
+		} elseif ( $row || self::$state || 'hooksmith-new' === $page ) {
 			self::render_snippet( $row );
 		} else {
 			if ( self::SLUG === $page && $id ) {
@@ -190,7 +194,7 @@ final class Admin {
 			}
 		}
 		echo '</div>';
-		self::$refused = null;
+		self::$state = null;
 	}
 
 	/**
@@ -204,7 +208,7 @@ final class Admin {
 		$restore = isset( $_GET['restore'] ) ? (int) $_GET['restore'] : 0;
 		// phpcs:enable
 		$version = null;
-		if ( $row && ! self::$refused && ( $view || $restore ) ) {
+		if ( $row && ! self::$state && ( $view || $restore ) ) {
 			$version = Snippets::revision( (int) $row['id'], $view ? $view : $restore );
 			if ( is_wp_error( $version ) ) {
 				wp_admin_notice( esc_html__( 'That version no longer exists.', 'hooksmith' ), array( 'type' => 'error' ) );
@@ -215,7 +219,7 @@ final class Admin {
 			Form::version( $row, $version );
 			return;
 		}
-		Form::render( $row, self::$refused, $version );
+		Form::render( $row, self::$state, $version );
 	}
 
 	/**

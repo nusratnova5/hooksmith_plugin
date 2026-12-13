@@ -106,6 +106,13 @@ final class Actions {
 			self::flash( 'error', __( 'The form was larger than the server accepts, so nothing was saved.', 'hooksmith' ) );
 			return self::url( $page, $id ? array( 'id' => $id ) : array() );
 		}
+		if ( 'hooksmith-import' === $page ) {
+			$step = (string) ( $post['hksm_import'] ?? '' );
+			if ( 'upload' === $step ) {
+				return self::upload( $post, $files );
+			}
+			return 'confirm' === $step ? self::import( $post ) : null;
+		}
 		if ( 'hooksmith-folders' === $page ) {
 			return isset( $post['hksm_folder'] ) ? self::folder( $post ) : null;
 		}
@@ -113,6 +120,91 @@ final class Actions {
 			return self::save( $id, $post );
 		}
 		return isset( $post['hksm_regenerate'] ) ? self::regenerate_key( $post ) : null;
+	}
+
+	/**
+	 * Read an uploaded export file and hold it for the preview.
+	 *
+	 * @param array<string,mixed> $post  Form fields.
+	 * @param array<string,mixed> $files Uploaded files.
+	 */
+	private static function upload( array $post, array $files ): string {
+		self::check( 'hksm_import', $post );
+		$items = self::uploaded_items( (array) ( $files['file'] ?? array() ) );
+		if ( is_wp_error( $items ) ) {
+			self::flash( 'error', $items->get_error_message() );
+			return self::url( 'hooksmith-import' );
+		}
+
+		// An option, not a transient: an object cache may drop a large transient without saying so.
+		delete_option( Screens::held_option() );
+		$held = array(
+			'time'  => time(),
+			'items' => $items,
+		);
+		if ( ! add_option( Screens::held_option(), $held, '', false ) ) {
+			self::flash( 'error', __( "The file couldn't be held for the preview. Try a smaller file.", 'hooksmith' ) );
+			return self::url( 'hooksmith-import' );
+		}
+		return self::url( 'hooksmith-import', array( 'step' => 'preview' ) );
+	}
+
+	/**
+	 * The snippet entries of one uploaded file.
+	 *
+	 * @param array<string,mixed> $file One $_FILES entry. PHP sets tmp_name; a request cannot.
+	 * @return array<int,mixed>|\WP_Error
+	 */
+	private static function uploaded_items( array $file ) {
+		$error = (int) ( $file['error'] ?? UPLOAD_ERR_NO_FILE );
+		$path  = (string) ( $file['tmp_name'] ?? '' );
+		/* translators: %s: file size. */
+		$too_large = sprintf( __( 'The file is larger than %s.', 'hooksmith' ), size_format( Transfer::max_file_bytes() ) );
+
+		if ( UPLOAD_ERR_NO_FILE === $error ) {
+			return new \WP_Error( 'hksm_no_file', __( 'Choose a file to upload.', 'hooksmith' ) );
+		}
+		if ( UPLOAD_ERR_INI_SIZE === $error || UPLOAD_ERR_FORM_SIZE === $error ) {
+			return new \WP_Error( 'hksm_import_too_large', $too_large );
+		}
+		if ( UPLOAD_ERR_OK !== $error || ! is_readable( $path ) ) {
+			return new \WP_Error( 'hksm_upload_failed', __( 'The upload failed. Try again.', 'hooksmith' ) );
+		}
+		if ( filesize( $path ) > Transfer::max_file_bytes() ) {
+			return new \WP_Error( 'hksm_import_too_large', $too_large );
+		}
+		$items = Transfer::parse( (string) file_get_contents( $path ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local temporary file.
+		if ( is_array( $items ) && ! $items ) {
+			return new \WP_Error( 'hksm_import_empty', __( 'The file has no snippets.', 'hooksmith' ) );
+		}
+		return $items;
+	}
+
+	/**
+	 * Import the ticked entries of the held file.
+	 *
+	 * @param array<string,mixed> $post Form fields.
+	 * @return string|array<string,mixed> Where to go, or what was imported.
+	 */
+	private static function import( array $post ) {
+		self::check( 'hksm_import_confirm', $post );
+		$items = Screens::held();
+		$pick  = array_map( 'intval', (array) ( $post['pick'] ?? array() ) );
+		if ( null !== $items && ! array_intersect_key( $items, array_flip( $pick ) ) ) {
+			self::flash( 'error', __( 'Tick at least one snippet.', 'hooksmith' ) );
+			return self::url( 'hooksmith-import', array( 'step' => 'preview' ) );
+		}
+		// Deleting first means a second click finds nothing and imports nothing.
+		if ( null === $items || ! delete_option( Screens::held_option() ) ) {
+			self::flash( 'error', __( 'The uploaded file is no longer held. Upload it again.', 'hooksmith' ) );
+			return self::url( 'hooksmith-import' );
+		}
+
+		$items  = array_intersect_key( $items, array_flip( $pick ) );
+		$result = Transfer::import( $items );
+
+		$result['titles'] = array_map( static fn( $item ): string => Screens::item_text( $item, 'title' ), $items );
+		return array( 'result' => $result );
 	}
 
 	/**

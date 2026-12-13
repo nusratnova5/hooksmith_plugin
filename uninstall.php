@@ -23,6 +23,11 @@ $hksm_uninstall_site = static function () {
 	foreach ( array( 'hksm_db_version', 'hksm_compiler_version', 'hksm_recompiling', 'hksm_manifest', 'hksm_safe_mode_key', 'hksm_restored', 'hksm_folders', 'hksm_disabled_ids', 'hksm_review' ) as $option ) {
 		delete_option( $option );
 	}
+	// An uploaded export file waiting to be imported, one per user.
+	$held = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( 'hksm_import_' ) . '%' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Uninstall looks up the plugin's own options.
+	foreach ( $held as $option ) {
+		delete_option( $option );
+	}
 
 	$dir = Compiler::dir();
 	if ( ! is_dir( $dir ) ) {
