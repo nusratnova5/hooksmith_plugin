@@ -346,10 +346,19 @@
 		var initial = JSON.stringify( fields() );
 
 		if ( /[?&]hksm_saved=1/.test( window.location.search ) ) {
+			var created = /[?&]hksm_created=1/.test( window.location.search );
+			var address = new window.URL( window.location.href );
+
 			storage( function ( store ) {
 				store.removeItem( draftKey );
-				store.removeItem( 'hksm_draft_0' );
+				if ( created ) {
+					store.removeItem( 'hksm_draft_0' );
+				}
 			} );
+			// Going Back here after a later save fails must not count as another success.
+			address.searchParams.delete( 'hksm_saved' );
+			address.searchParams.delete( 'hksm_created' );
+			window.history.replaceState( null, '', address.toString() );
 		} else if ( ! form.data( 'dirty' ) ) {
 			// A refused save already shows what was typed, so there is nothing to offer there.
 			offerDraft();

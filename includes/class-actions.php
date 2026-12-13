@@ -184,9 +184,8 @@ final class Actions {
 	 * Import the ticked entries of the held file.
 	 *
 	 * @param array<string,mixed> $post Form fields.
-	 * @return string|array<string,mixed> Where to go, or what was imported.
 	 */
-	private static function import( array $post ) {
+	private static function import( array $post ): string {
 		self::check( 'hksm_import_confirm', $post );
 		$items = Screens::held();
 		$pick  = array_map( 'intval', (array) ( $post['pick'] ?? array() ) );
@@ -204,7 +203,8 @@ final class Actions {
 		$result = Transfer::import( $items );
 
 		$result['titles'] = array_map( static fn( $item ): string => Screens::item_text( $item, 'title' ), $items );
-		return array( 'result' => $result );
+		set_transient( Screens::result_key(), $result, 10 * MINUTE_IN_SECONDS );
+		return self::url( 'hooksmith-import', array( 'step' => 'done' ) );
 	}
 
 	/**
@@ -271,13 +271,15 @@ final class Actions {
 		if ( in_array( 'history_failed', $notices, true ) ) {
 			self::flash( 'warning', __( "The snippet was saved, but this version couldn't be added to its history.", 'hooksmith' ) );
 		}
-		return self::url(
-			Admin::SLUG,
-			array(
-				'id'         => $row['id'],
-				'hksm_saved' => 1,
-			)
+		$args = array(
+			'id'         => $row['id'],
+			'hksm_saved' => 1,
 		);
+		if ( ! $id ) {
+			// Tells the script the Add New draft is no longer needed.
+			$args['hksm_created'] = 1;
+		}
+		return self::url( Admin::SLUG, $args );
 	}
 
 	/**

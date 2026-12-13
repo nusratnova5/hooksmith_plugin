@@ -264,13 +264,21 @@ final class List_Table extends \WP_List_Table {
 			) . '</p>';
 		}
 
-		$link    = static function ( string $action, string $label, string $css = '' ) use ( $id ): string {
+		// The links carry the view and filters, so the list comes back as it was.
+		$view = array_filter( $this->args, static fn( string $value ): bool => '' !== $value );
+		if ( '-1' === $view['folder'] ) {
+			unset( $view['folder'] );
+		}
+		$link    = static function ( string $action, string $label, string $css = '' ) use ( $id, $view ): string {
 			$url = wp_nonce_url(
 				Actions::url(
 					Admin::SLUG,
-					array(
-						'action' => $action,
-						'id'     => $id,
+					array_merge(
+						$view,
+						array(
+							'action' => $action,
+							'id'     => $id,
+						)
 					)
 				),
 				'hksm_row_' . $id

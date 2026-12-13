@@ -54,24 +54,33 @@ final class Screens {
 
 	/**
 	 * Upload form, preview of an uploaded file, or what was just imported.
-	 *
-	 * @param array{created:array<int,array<string,mixed>>,failed:array<int,array<string,mixed>>,titles:array<int,string>}|null $result What an import did.
 	 */
-	public static function import( ?array $result = null ): void {
-		if ( $result ) {
-			self::import_result( $result );
-			return;
-		}
+	public static function import(): void {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Which step to show.
-		if ( isset( $_GET['step'] ) && 'preview' === $_GET['step'] ) {
+		$step = isset( $_GET['step'] ) ? sanitize_key( $_GET['step'] ) : '';
+
+		if ( 'preview' === $step ) {
 			$items = self::held();
 			if ( null !== $items ) {
 				self::preview( $items );
 				return;
 			}
 			wp_admin_notice( esc_html__( 'The uploaded file is no longer held. Upload it again.', 'hooksmith' ), array( 'type' => 'warning' ) );
+		} elseif ( 'done' === $step ) {
+			$result = get_transient( self::result_key() );
+			if ( is_array( $result ) ) {
+				self::import_result( $result );
+				return;
+			}
 		}
 		self::upload_form();
+	}
+
+	/**
+	 * Name of the transient that holds what an import did, for the page that shows it.
+	 */
+	public static function result_key(): string {
+		return 'hksm_import_result_' . get_current_user_id();
 	}
 
 	/**

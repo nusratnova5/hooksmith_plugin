@@ -19,7 +19,7 @@ final class Admin {
 	const SLUG = 'hooksmith';
 
 	/**
-	 * What the request's action left for the page to show: a refused save (error, input) or an import (result).
+	 * A save the request refused: array{error:\WP_Error,input:array}.
 	 *
 	 * @var array<string,mixed>|null
 	 */
@@ -180,7 +180,7 @@ final class Admin {
 
 		// A refused save always shows the form again, even if the snippet is gone: the code must not be lost.
 		if ( 'hooksmith-import' === $page ) {
-			Screens::import( self::$state['result'] ?? null );
+			Screens::import();
 		} elseif ( $row || self::$state || 'hooksmith-new' === $page ) {
 			self::render_snippet( $row );
 		} else {
@@ -244,6 +244,10 @@ final class Admin {
 		$table->views();
 		echo '<form method="get" id="hksm-list-form" action="' . esc_url( admin_url( 'admin.php' ) ) . '">';
 		echo '<input type="hidden" name="page" value="' . esc_attr( self::SLUG ) . '">';
+		// The view is a link, not a form field: without this, searching or a bulk action would leave it.
+		if ( ! empty( $get['status'] ) ) {
+			echo '<input type="hidden" name="status" value="' . esc_attr( sanitize_key( $get['status'] ) ) . '">';
+		}
 		$table->search_box( __( 'Search snippets', 'hooksmith' ), 'hksm-search' );
 		$table->display();
 		echo '</form>';
