@@ -284,7 +284,9 @@ final class Snippets {
 		if ( ! $row ) {
 			return self::not_found();
 		}
-		Store::delete( $row['id'] );
+		if ( ! Store::delete( $row['id'] ) ) {
+			return self::db_error( __( 'The snippet could not be deleted.', 'hooksmith' ) );
+		}
 		Compiler::remove( $row['id'], (string) $row['file_hash'] );
 		Assets::remove( $row['id'] );
 		Condition_Code::prune( $row['id'], array() );
@@ -554,15 +556,16 @@ final class Snippets {
 			}
 			$id = Store::insert( $data );
 			if ( ! $id ) {
-				return new \WP_Error( 'hksm_db_error', __( 'The snippet could not be saved.', 'hooksmith' ), array( 'status' => 500 ) );
+				return self::db_error( __( 'The snippet could not be saved.', 'hooksmith' ) );
 			}
 			$compiled = Compiler::compile( $id, $data['type'], $data['code'] );
 			if ( is_wp_error( $compiled ) ) {
 				Store::delete( $id );
 				return $compiled;
 			}
-			Store::update( $id, array( 'file_hash' => $compiled['hash'] ) );
-			$written = Condition_Code::write_all( $id, $data['conditions'] );
+			$written = Store::update( $id, array( 'file_hash' => $compiled['hash'] ) )
+				? Condition_Code::write_all( $id, $data['conditions'] )
+				: self::db_error( __( 'The snippet could not be saved.', 'hooksmith' ) );
 			if ( is_wp_error( $written ) ) {
 				Store::delete( $id );
 				Compiler::remove( $id, $compiled['hash'] );
@@ -588,7 +591,14 @@ final class Snippets {
 				$data['error_line']    = 0;
 				$data['error_at']      = null;
 			}
-			Store::update( $id, $data );
+			if ( ! Store::update( $id, $data ) ) {
+				// The row still names the old files: drop only what was written for this save.
+				if ( isset( $data['file_hash'] ) && $data['file_hash'] !== $existing['file_hash'] ) {
+					Compiler::remove( $id, $data['file_hash'] );
+				}
+				Condition_Code::prune( $id, $existing['conditions'] );
+				return self::db_error( __( 'The snippet could not be saved.', 'hooksmith' ) );
+			}
 		}
 		// Going back to an earlier version makes its file the newest again, so pruning keeps it.
 		if ( 'file' === $data['output'] ) {
@@ -1001,6 +1011,15 @@ final class Snippets {
 	 */
 	private static function bad_placement( string $message ): \WP_Error {
 		return new \WP_Error( 'hksm_bad_placement', $message, array( 'status' => 400 ) );
+	}
+
+	/**
+	 * The database refused a write.
+	 *
+	 * @param string $message Message.
+	 */
+	private static function db_error( string $message ): \WP_Error {
+		return new \WP_Error( 'hksm_db_error', $message, array( 'status' => 500 ) );
 	}
 
 	/**
