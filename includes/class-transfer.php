@@ -195,7 +195,8 @@ final class Transfer {
 		if ( is_wp_error( $params ) ) {
 			return $params;
 		}
-		$folder = Folders::id_for_name( (string) ( $params['folder'] ?? '' ) );
+		$folders = array_column( Folders::all(), 'id' );
+		$folder  = Folders::id_for_name( (string) ( $params['folder'] ?? '' ) );
 		if ( is_wp_error( $folder ) ) {
 			return $folder;
 		}
@@ -207,6 +208,9 @@ final class Transfer {
 		$params['enabled'] = false;
 
 		$row = Snippets::save( null, $params, false );
+		if ( is_wp_error( $row ) && $folder && ! in_array( $folder, $folders, true ) ) {
+			Folders::delete( $folder ); // Made for this snippet only.
+		}
 		return $row;
 	}
 

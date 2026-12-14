@@ -196,7 +196,8 @@ final class Store {
 
 	/**
 	 * Snippets whose title, description, tags or code contain a term, without their code, oldest first.
-	 * Matching ignores case through the table's collation; the term matches literally.
+	 * Matching ignores case through the table's collation; the term matches literally. Tags are stored as one JSON
+	 * list, so a row found only there is kept only when a tag itself holds the term.
 	 *
 	 * @param string $term Search term.
 	 * @return array<int,array<string,mixed>>
@@ -206,7 +207,10 @@ final class Store {
 		$like = '%' . $wpdb->esc_like( $term ) . '%';
 		$rows = $wpdb->get_results(
 			$wpdb->prepare(
-				'SELECT ' . self::LIST_COLUMNS . ' FROM %i WHERE title LIKE %s OR description LIKE %s OR tags LIKE %s OR code LIKE %s ORDER BY id ASC', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- LIST_COLUMNS is a constant.
+				'SELECT ' . self::LIST_COLUMNS . ', ( title LIKE %s OR description LIKE %s OR code LIKE %s ) AS hit FROM %i WHERE title LIKE %s OR description LIKE %s OR tags LIKE %s OR code LIKE %s ORDER BY id ASC', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- LIST_COLUMNS is a constant.
+				$like,
+				$like,
+				$like,
 				self::table(),
 				$like,
 				$like,
@@ -215,7 +219,17 @@ final class Store {
 			),
 			ARRAY_A
 		);
-		return array_map( array( self::class, 'hydrate' ), $rows ? $rows : array() );
+
+		$found = array();
+		foreach ( $rows ? $rows : array() as $row ) {
+			$hit = (bool) (int) $row['hit'];
+			unset( $row['hit'] );
+			$row = self::hydrate( $row );
+			if ( $hit || array_filter( $row['tags'], static fn( string $tag ): bool => false !== mb_stripos( $tag, $term ) ) ) {
+				$found[] = $row;
+			}
+		}
+		return $found;
 	}
 
 	/**

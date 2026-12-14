@@ -55,7 +55,9 @@ require_once HKSM_DIR . 'includes/class-admin.php';
  */
 function setup_site(): void {
 	Store::install();
-	Revisions::install();
+	if ( ! Revisions::install() ) {
+		delete_option( 'hksm_db_version' ); // So the next admin load tries again.
+	}
 	Store::rebuild_disabled_ids();
 	Compiler::ensure_dir();
 	if ( ! get_option( 'hksm_safe_mode_key' ) ) {

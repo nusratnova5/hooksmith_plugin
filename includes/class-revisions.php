@@ -34,8 +34,10 @@ final class Revisions {
 
 	/**
 	 * Create or upgrade the table.
+	 *
+	 * @return bool Whether the table exists now.
 	 */
-	public static function install(): void {
+	public static function install(): bool {
 		global $wpdb;
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 
@@ -55,6 +57,11 @@ final class Revisions {
   KEY snippet_id (snippet_id,id)
 ) {$charset};"
 		);
+
+		$suppressed = $wpdb->suppress_errors( true );
+		$exists     = (bool) $wpdb->get_results( $wpdb->prepare( 'DESCRIBE %i', $table ) );
+		$wpdb->suppress_errors( $suppressed );
+		return $exists;
 	}
 
 	/**
