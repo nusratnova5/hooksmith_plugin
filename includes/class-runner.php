@@ -792,7 +792,7 @@ final class Runner {
 			return false;
 		}
 		self::$asking[ $id ] = true;
-		$buffer = self::can_buffer();
+		$buffer              = self::can_buffer();
 		// Marked as running before the buffer opens: see can_buffer().
 		$previous      = self::$current;
 		self::$current = array(
@@ -1054,17 +1054,17 @@ final class Runner {
 	 * also when a hook fires inside switch_to_blog().
 	 *
 	 * @param int      $id Snippet id.
-	 * @param callable $fn What to run.
-	 * @return mixed What $fn returns.
+	 * @param callable $callback What to run.
+	 * @return mixed What $callback returns.
 	 */
-	private static function on_site( int $id, callable $fn ) {
+	private static function on_site( int $id, callable $callback ) {
 		$site     = self::$sites[ $id ] ?? get_current_blog_id();
 		$switched = is_multisite() && get_current_blog_id() !== $site;
 		if ( $switched ) {
 			switch_to_blog( $site );
 		}
 		try {
-			return $fn();
+			return $callback();
 		} finally {
 			if ( $switched ) {
 				restore_current_blog();
