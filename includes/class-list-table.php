@@ -67,16 +67,16 @@ final class List_Table extends \WP_List_Table {
 	public function prepare_items(): void {
 		$this->rows = Snippets::search( $this->args['s'] );
 		$shown      = Snippets::filter( $this->rows, $this->args );
-		$page       = $this->get_pagenum();
 
 		$this->_column_headers = array( $this->get_columns(), array(), $this->get_sortable_columns(), 'title' );
-		$this->items           = array_slice( $shown, ( $page - 1 ) * self::PER_PAGE, self::PER_PAGE );
 		$this->set_pagination_args(
 			array(
 				'total_items' => count( $shown ),
 				'per_page'    => self::PER_PAGE,
 			)
 		);
+		// Only now is a page past the last one (after a search or a delete) brought back to it.
+		$this->items = array_slice( $shown, ( $this->get_pagenum() - 1 ) * self::PER_PAGE, self::PER_PAGE );
 	}
 
 	/**
