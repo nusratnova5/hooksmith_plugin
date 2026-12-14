@@ -342,7 +342,7 @@ final class Runner {
 		if ( self::seen( $id, $message, $line ) ) {
 			return;
 		}
-		Store::record_error( $id, $message, $line, false );
+		self::on_site( $id, static fn() => Store::record_error( $id, $message, $line, false ) );
 		self::$errs[ $id ] = Store::error_hash( $message, $line );
 	}
 
@@ -442,9 +442,7 @@ final class Runner {
 			(string) ( $error['message'] ?? '' ),
 			self::same_file( $path, $file ) ? Compiler::editor_line( $fline ) : 0
 		);
-		if ( ! Store::record_error( $id, $message, $line, true ) ) {
-			Store::rebuild_manifest(); // Nothing new to write; the manifest may still list the snippet.
-		}
+		self::record( $id, $message, $line, true );
 		return $id;
 	}
 
@@ -780,19 +778,13 @@ final class Runner {
 	 * @return array{0:\Closure,1:string}|null
 	 */
 	private static function load_from_site( int $id, string $hash ): ?array {
-		$site     = self::$sites[ $id ] ?? get_current_blog_id();
-		$switched = is_multisite() && get_current_blog_id() !== $site;
-		if ( $switched ) {
-			switch_to_blog( $site );
-		}
-		try {
-			$code = self::load_condition( $id, $hash );
-			return $code ? array( $code, Compiler::path( Condition_Code::filename( $id, $hash ) ) ) : null;
-		} finally {
-			if ( $switched ) {
-				restore_current_blog();
+		return self::on_site(
+			$id,
+			static function () use ( $id, $hash ): ?array {
+				$code = self::load_condition( $id, $hash );
+				return $code ? array( $code, Compiler::path( Condition_Code::filename( $id, $hash ) ) ) : null;
 			}
-		}
+		);
 	}
 
 	/**
@@ -969,8 +961,48 @@ final class Runner {
 		if ( $disable ) {
 			self::$disabled[ $id ] = true;
 		}
-		if ( ! Store::record_error( $id, $message, $line, $disable ) && $disable ) {
-			Store::rebuild_manifest();
+		self::record( $id, $message, $line, $disable );
+	}
+
+	/**
+	 * Store an error on the snippet's own site.
+	 *
+	 * @param int    $id      Snippet id.
+	 * @param string $message Error message.
+	 * @param int    $line    Editor line, or 0.
+	 * @param bool   $disable Switch the snippet off.
+	 */
+	private static function record( int $id, string $message, int $line, bool $disable ): void {
+		self::on_site(
+			$id,
+			static function () use ( $id, $message, $line, $disable ): void {
+				if ( ! Store::record_error( $id, $message, $line, $disable ) && $disable ) {
+					Store::rebuild_manifest(); // Nothing new to write; the manifest may still list the snippet.
+				}
+			}
+		);
+	}
+
+	/**
+	 * Run code with the site a snippet was loaded from as the current one: its row and condition files are there,
+	 * also when a hook fires inside switch_to_blog().
+	 *
+	 * @param int      $id Snippet id.
+	 * @param callable $fn What to run.
+	 * @return mixed What $fn returns.
+	 */
+	private static function on_site( int $id, callable $fn ) {
+		$site     = self::$sites[ $id ] ?? get_current_blog_id();
+		$switched = is_multisite() && get_current_blog_id() !== $site;
+		if ( $switched ) {
+			switch_to_blog( $site );
+		}
+		try {
+			return $fn();
+		} finally {
+			if ( $switched ) {
+				restore_current_blog();
+			}
 		}
 	}
 
@@ -994,8 +1026,10 @@ final class Runner {
 		if ( '' === $file || ! preg_match( '/^c?(\d+)-[0-9a-f]{12}\.php$/', basename( $file ), $m ) ) {
 			return null;
 		}
-		$dir = realpath( Compiler::dir() );
-		return false !== $dir && realpath( dirname( $file ) ) === $dir ? (int) $m[1] : null;
+		// The current site's directory, and those loaded from: a switched site has another.
+		$dirs = array_unique( array_merge( array( Compiler::dir() ), array_map( 'dirname', self::$paths ) ) );
+		$dir  = realpath( dirname( $file ) );
+		return false !== $dir && in_array( $dir, array_map( 'realpath', $dirs ), true ) ? (int) $m[1] : null;
 	}
 
 	/**
