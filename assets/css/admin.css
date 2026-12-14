@@ -23,3 +23,4 @@
 .hksm-columns > :last-child { flex: 1 1 420px; }
 .hksm-columns form.hksm-inline { display: inline; }
 .hksm-check { display: inline-block; margin: 0 12px 4px 0; }
+.hksm-rule .hksm-code { display: block; font-family: Consolas, Monaco, monospace; min-width: 28em; }

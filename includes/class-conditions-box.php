@@ -138,6 +138,12 @@ final class Conditions_Box {
 				}
 				break;
 
+			case 'code':
+				// The newline after the tag is the one the browser drops, so the code's own first line stays.
+				echo '<textarea name="' . esc_attr( $name ) . '" class="widefat code hksm-code" rows="4" spellcheck="false" aria-label="' . esc_attr__( 'PHP code', 'hooksmith' ) . '">' . "\n" . esc_textarea( is_string( $value ) ? $value : '' ) . '</textarea>';
+				echo '<span class="description">' . esc_html__( "Return true to match. Runs each time the snippet would run. On Root, WordPress user functions don't exist yet.", 'hooksmith' ) . '</span>';
+				break;
+
 			case 'time':
 				foreach ( array(
 					'from' => __( 'From', 'hooksmith' ),
@@ -198,6 +204,9 @@ final class Conditions_Box {
 				$type = (string) ( $rule['r'] ?? '' );
 				$v    = $rule['v'] ?? '';
 				switch ( $types[ $type ]['input'] ?? '' ) {
+					case 'code':
+						$v = str_replace( array( "\r\n", "\r" ), "\n", is_string( $v ) ? $v : '' );
+						break;
 					case 'checks':
 						$numeric = ! empty( $types[ $type ]['numeric'] );
 						$v       = array_map(

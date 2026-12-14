@@ -200,7 +200,11 @@ final class Screens {
 		if ( $created ) {
 			echo '<h2>' . esc_html__( 'Imported', 'hooksmith' ) . '</h2><ul>';
 			foreach ( $created as $entry ) {
-				echo '<li><a href="' . esc_url( Actions::url( Admin::SLUG, array( 'id' => $entry['id'] ) ) ) . '">' . esc_html( $title( (int) $entry['index'] ) ) . '</a></li>';
+				echo '<li><a href="' . esc_url( Actions::url( Admin::SLUG, array( 'id' => $entry['id'] ) ) ) . '">' . esc_html( $title( (int) $entry['index'] ) ) . '</a>';
+				if ( ! empty( $entry['has_php'] ) ) {
+					echo ' <strong class="hksm-note">' . esc_html__( 'Contains PHP conditions. Read them before switching on.', 'hooksmith' ) . '</strong>';
+				}
+				echo '</li>';
 			}
 			echo '</ul>';
 		}

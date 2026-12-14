@@ -170,6 +170,9 @@ final class Transfer {
 				if ( in_array( 'history_failed', (array) ( $result['notices'] ?? array() ), true ) ) {
 					$entry['history_failed'] = true;
 				}
+				if ( Condition_Code::codes( (array) ( $result['conditions'] ?? array() ) ) ) {
+					$entry['has_php'] = true;
+				}
 				$created[] = $entry;
 			}
 		}
