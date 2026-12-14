@@ -260,16 +260,7 @@ final class Admin {
 	 * @param string[] $missing Missing extension names.
 	 */
 	public static function extension_notice( array $missing ): string {
-		if ( ! $missing ) {
-			return '';
-		}
-		return esc_html(
-			sprintf(
-				/* translators: %s: comma-separated PHP extension names. */
-				__( 'Hooksmith needs the PHP extensions tokenizer and mbstring. Missing: %s. Ask your host to enable it.', 'hooksmith' ),
-				implode( ', ', $missing )
-			)
-		);
+		return $missing ? esc_html( extension_message( $missing ) ) : '';
 	}
 
 	/**

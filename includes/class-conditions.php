@@ -32,8 +32,8 @@ final class Conditions {
 	const MAX_RULE_LENGTH = 200;
 
 	/**
-	 * Placements that run before WordPress knows the page being viewed. Mirrored in src/utils.js; the fixture
-	 * tests/fixtures/condition-hooks.json keeps both in step.
+	 * Placements that run before WordPress knows the page being viewed. The tests compare this list with
+	 * tests/fixtures/condition-hooks.json in hooksmith-tests.
 	 */
 	const EARLY_HOOKS = array(
 		'@root',

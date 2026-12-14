@@ -193,15 +193,11 @@ final class Snippets {
 		if ( $name ) {
 			return $name;
 		}
-		$args       = self::args();
-		$input      = array_intersect_key( $input, $args );
-		$properties = array();
-		foreach ( $args as $key => $arg ) {
-			$properties[ $key ] = $arg;
-		}
+		$args   = self::args();
+		$input  = array_intersect_key( $input, $args );
 		$schema = array(
 			'type'       => 'object',
-			'properties' => $properties,
+			'properties' => $args,
 		);
 		$valid  = rest_validate_value_from_schema( $input, $schema, 'snippet' );
 		if ( is_wp_error( $valid ) ) {
@@ -313,13 +309,27 @@ final class Snippets {
 		if ( ! $row ) {
 			return self::not_found();
 		}
-		if ( ! Store::delete( $row['id'] ) ) {
+		if ( ! self::discard( $row ) ) {
 			return self::db_error( __( 'The snippet could not be deleted.', 'hooksmith' ) );
+		}
+		Store::rebuild_manifest();
+		return true;
+	}
+
+	/**
+	 * Delete a snippet's row and every file made for it. The caller rebuilds the manifest afterwards: the files
+	 * go best effort, and one left behind can't run once the manifest no longer names it.
+	 *
+	 * @param array<string,mixed> $row Store row.
+	 * @return bool False when the database refused; no file is touched then.
+	 */
+	public static function discard( array $row ): bool {
+		if ( ! Store::delete( $row['id'] ) ) {
+			return false;
 		}
 		Compiler::remove( $row['id'], (string) $row['file_hash'] );
 		Assets::remove( $row['id'] );
 		Condition_Code::prune( $row['id'], array() );
-		Store::rebuild_manifest();
 		return true;
 	}
 
@@ -371,7 +381,7 @@ final class Snippets {
 	}
 
 	/**
-	 * Shape a row for the API.
+	 * A stored row with typed fields, its error grouped and its review notes.
 	 *
 	 * @param array<string,mixed> $row      Store row.
 	 * @param bool                $with_code Include the code.
@@ -456,13 +466,11 @@ final class Snippets {
 
 		$data['folder_id'] = (int) $data['folder_id'];
 		if ( 0 !== $data['folder_id'] && ! Folders::exists( $data['folder_id'] ) ) {
-			if ( ! array_key_exists( 'folder_id', $params ) ) {
-				// The stored folder is gone: never let that block a save, such as switching the snippet off.
-				$data['folder_id'] = 0;
+			if ( array_key_exists( 'folder_id', $params ) ) {
+				return new \WP_Error( 'hksm_bad_folder', __( 'That folder does not exist.', 'hooksmith' ), array( 'status' => 400 ) );
 			}
-		}
-		if ( 0 !== $data['folder_id'] && ! Folders::exists( $data['folder_id'] ) ) {
-			return new \WP_Error( 'hksm_bad_folder', __( 'That folder does not exist.', 'hooksmith' ), array( 'status' => 400 ) );
+			// The stored folder is gone: never let that block a save, such as switching the snippet off.
+			$data['folder_id'] = 0;
 		}
 		$tags = self::normalize_tags( (array) $data['tags'] );
 		if ( is_wp_error( $tags ) ) {
@@ -887,10 +895,8 @@ final class Snippets {
 			return new \WP_Error( 'hksm_bad_item', __( 'This entry is not a snippet.', 'hooksmith' ), array( 'status' => 400 ) );
 		}
 		$fields     = array( 'title', 'description', 'type', 'code', 'placements', 'tags', 'conditions', 'output' );
-		$properties = array();
-		foreach ( array_intersect_key( self::args(), array_flip( $fields ) ) as $key => $arg ) {
-			$properties[ $key ] = $arg;
-		}
+		$properties = array_intersect_key( self::args(), array_flip( $fields ) );
+
 		$properties['folder'] = array(
 			'type'      => 'string',
 			'maxLength' => Folders::MAX_NAME,

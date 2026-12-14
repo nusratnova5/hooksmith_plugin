@@ -140,7 +140,7 @@ function on_fatal_message( $message, $error ): string {
 		) . '</p>';
 	}
 	if ( wp_is_json_request() ) {
-		// Answer like any other REST error (with the editor line), instead of core's generic JSON.
+		// A request that wants JSON gets the message and editor line, instead of core's generic JSON.
 		send_error_json( $compile );
 		exit;
 	}
@@ -242,6 +242,19 @@ function missing_extensions( array $required = array( 'tokenizer', 'mbstring' ) 
 }
 
 /**
+ * What to tell the user when required PHP extensions are missing (not escaped).
+ *
+ * @param string[] $missing Missing extension names.
+ */
+function extension_message( array $missing ): string {
+	return sprintf(
+		/* translators: %s: comma-separated PHP extension names. */
+		__( 'Hooksmith needs the PHP extensions tokenizer and mbstring. Missing: %s. Ask your host to enable it.', 'hooksmith' ),
+		implode( ', ', $missing )
+	);
+}
+
+/**
  * Stop activation when a required PHP extension is missing.
  *
  * @param string[] $required Extension names.
@@ -252,13 +265,7 @@ function check_extensions( array $required = array( 'tokenizer', 'mbstring' ) ):
 		return;
 	}
 	wp_die(
-		esc_html(
-			sprintf(
-				/* translators: %s: comma-separated PHP extension names. */
-				__( 'Hooksmith needs the PHP extensions tokenizer and mbstring. Missing: %s. Ask your host to enable it.', 'hooksmith' ),
-				implode( ', ', $missing )
-			)
-		),
+		esc_html( extension_message( $missing ) ),
 		'',
 		array( 'back_link' => true )
 	);

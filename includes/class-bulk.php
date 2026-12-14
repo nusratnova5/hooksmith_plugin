@@ -127,14 +127,7 @@ final class Bulk {
 				return self::write( $id, array( 'tags' => $tags ) );
 
 			default: // delete.
-				if ( ! Store::delete( $id ) ) {
-					return new \WP_Error( 'hksm_delete_failed', __( 'The snippet could not be deleted.', 'hooksmith' ) );
-				}
-				// Best effort, as in a single delete: the rebuilt manifest no longer names the file, so it can't run.
-				Compiler::remove( $id, (string) $row['file_hash'] );
-				Assets::remove( $id );
-				Condition_Code::prune( $id, array() );
-				return true;
+				return Snippets::discard( $row ) ? true : new \WP_Error( 'hksm_delete_failed', __( 'The snippet could not be deleted.', 'hooksmith' ) );
 		}
 	}
 
