@@ -1,4 +1,7 @@
 .hksm-safe-mode { margin: 12px 0; }
+/* Equal columns squeeze the name until its row links wrap onto three lines. */
+#hksm-list-form .column-title { width: 30%; }
+#hksm-list-form .column-type, #hksm-list-form .column-status { width: 8%; }
 .hksm-badge { padding: 1px 6px; border: 1px solid #c3c4c7; border-radius: 3px; font-size: 11px; color: #50575e; }
 .hksm-note { margin: 4px 0; color: #996800; }
 .hksm-error { margin: 4px 0; color: #d63638; }
