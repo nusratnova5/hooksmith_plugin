@@ -297,14 +297,15 @@ final class Form {
 	private static function status( array $row ): void {
 		$id   = (int) $row['id'];
 		$link = static function ( string $action, string $label, string $css = '' ) use ( $id ): string {
+			$args = array(
+				'action' => $action,
+				'id'     => $id,
+			);
+			if ( 'clear_error' === $action ) {
+				$args['hksm_back'] = 'edit';
+			}
 			$url = wp_nonce_url(
-				Actions::url(
-					Admin::SLUG,
-					array(
-						'action' => $action,
-						'id'     => $id,
-					)
-				),
+				Actions::url( Admin::SLUG, $args ),
 				'hksm_row_' . $id
 			);
 			return '<a href="' . esc_url( $url ) . '" class="' . esc_attr( $css ) . '">' . esc_html( $label ) . '</a>';

@@ -327,6 +327,9 @@ final class Actions {
 		if ( ! $filtered && isset( $get['id'] ) && ! isset( $get['snippet'] ) && in_array( $action, self::ROW, true ) ) {
 			$id = (int) $get['id'];
 			self::check( 'hksm_row_' . $id, $get );
+			if ( 'clear_error' === $action && 'edit' === ( $get['hksm_back'] ?? '' ) ) {
+				$back = self::url( Admin::SLUG, array( 'id' => $id ) ); // Asked for on the edit screen: stay there.
+			}
 			return self::row( $action, $id, $back );
 		}
 		// The list form always carries the referer; filtering and searching submit it without a bulk action.

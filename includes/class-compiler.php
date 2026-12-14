@@ -684,7 +684,8 @@ final class Compiler {
 			if ( '&' === $text || ( is_array( $token ) && in_array( $token[0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) ) {
 				continue;
 			}
-			return is_array( $token ) && T_STRING === $token[0] ? $token[1] : '';
+			// "readonly" is a keyword that PHP still accepts as a function name.
+			return is_array( $token ) && ( T_STRING === $token[0] || T_READONLY === $token[0] ) ? $token[1] : '';
 		}
 		return '';
 	}
