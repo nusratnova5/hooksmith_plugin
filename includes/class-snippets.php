@@ -147,13 +147,11 @@ final class Snippets {
 					$notes[] = __( "Root now runs before other plugins load. Check it doesn't call another plugin's functions, then save to clear this note.", 'hooksmith' );
 					break;
 				case 'pages_missing':
-					$pages   = (array) ( $snippet['conditions']['pages'] ?? array() );
-					$missing = count( array_filter( $pages, static fn( $page ): bool => ! empty( $page['missing'] ) ) );
+					$missing = Conditions::missing_count( (array) ( $snippet['conditions'] ?? array() ) )[0];
 					$notes[] = sprintf(
-						/* translators: 1: pages not found, 2: pages chosen. */
-						_n( "%1\$d of %2\$d page wasn't found on this site. Choose it again or remove it.", "%1\$d of %2\$d pages weren't found on this site. Choose them again or remove them.", $missing, 'hooksmith' ),
-						$missing,
-						count( $pages )
+						/* translators: %d: condition values not found. */
+						_n( "%d condition value wasn't found on this site. Choose it again or remove it.", "%d condition values weren't found on this site. Choose them again or remove them.", $missing, 'hooksmith' ),
+						$missing
 					);
 					break;
 				case 'shortcode_clash':

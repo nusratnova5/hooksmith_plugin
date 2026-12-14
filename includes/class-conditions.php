@@ -17,18 +17,16 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class Conditions {
 
 	/**
-	 * No conditions: runs wherever its placements run.
+	 * No conditions: runs wherever its placements run. Otherwise a list of groups, each a list of
+	 * { r, op, v } rules: any group, all its rules.
 	 */
-	const DEFAULTS = array(
-		'where' => 'any',
-		'who'   => 'any',
-		'pages' => null,
-		'urls'  => null,
-	);
+	const DEFAULTS = array( 'groups' => array() );
 
 	/**
-	 * Most pages, URL rules, and characters in one rule.
+	 * Most groups, rules in a group, items in a list, URL paths in a rule, and characters in one path.
 	 */
+	const MAX_GROUPS      = 10;
+	const MAX_GROUP_RULES = 10;
 	const MAX_PAGES       = 100;
 	const MAX_RULES       = 50;
 	const MAX_RULE_LENGTH = 200;
@@ -75,86 +73,90 @@ final class Conditions {
 	private static $paths = array();
 
 	/**
-	 * Check and normalize submitted conditions. Keys sent replace the stored ones; keys left out keep them.
+	 * Check and normalize submitted conditions. The groups sent replace the stored ones. Values already stored are
+	 * kept exactly, with no lookup, so a page deleted since it was chosen never blocks a save.
 	 *
-	 * Page ids already stored are kept exactly as sent, with no lookup, so a page deleted since it was chosen never
-	 * blocks a save. Only new ids must be an existing, non-trashed item of a viewable post type.
-	 *
-	 * @param array<string,mixed> $raw    Submitted conditions (partial or full).
+	 * @param array<string,mixed> $raw    Submitted { groups }.
 	 * @param array<string,mixed> $stored Current conditions (DEFAULTS when creating; the source's when copying).
 	 * @return array<string,mixed>|\WP_Error
 	 */
 	public static function normalize( array $raw, array $stored ) {
-		$c = array_merge( self::DEFAULTS, array_intersect_key( $stored, self::DEFAULTS ), array_intersect_key( $raw, self::DEFAULTS ) );
-
-		if ( ! in_array( $c['where'], array( 'any', 'front', 'admin' ), true ) ) {
-			return self::bad( __( 'Where must be Everywhere, Front end only or Admin only.', 'hooksmith' ) );
+		$groups = $raw['groups'] ?? null;
+		if ( ! is_array( $groups ) || ! array_is_list( $groups ) ) {
+			return self::bad( __( 'Conditions must be a list of groups.', 'hooksmith' ) );
 		}
-		if ( ! in_array( $c['who'], array( 'any', 'in', 'out' ), true ) ) {
-			return self::bad( __( 'Who must be Everyone, Logged in or Logged out.', 'hooksmith' ) );
+		if ( count( $groups ) > self::MAX_GROUPS ) {
+			return self::bad( __( 'At most 10 condition groups.', 'hooksmith' ) );
 		}
-
-		if ( null !== $c['pages'] ) {
-			$pages = self::normalize_pages( $c['pages'], self::page_ids( $stored ) );
-			if ( is_wp_error( $pages ) ) {
-				return $pages;
+		$out = array();
+		foreach ( $groups as $group ) {
+			if ( ! is_array( $group ) || ! array_is_list( $group ) || ! $group ) {
+				return self::bad( __( 'A condition group needs at least one rule.', 'hooksmith' ) );
 			}
-			$c['pages'] = $pages;
-		}
-
-		if ( null !== $c['urls'] ) {
-			if ( ! is_array( $c['urls'] ) || ! array_is_list( $c['urls'] ) ) {
-				return self::bad( __( 'Specific URLs must be a list of rules.', 'hooksmith' ) );
-			}
-			if ( ! $c['urls'] ) {
-				return self::bad( __( 'Add at least one URL rule, or remove the Specific URLs condition.', 'hooksmith' ) );
-			}
-			if ( count( $c['urls'] ) > self::MAX_RULES ) {
-				return self::bad( __( 'At most 50 URL rules.', 'hooksmith' ) );
+			if ( count( $group ) > self::MAX_GROUP_RULES ) {
+				return self::bad( __( 'At most 10 rules in a group.', 'hooksmith' ) );
 			}
 			$rules = array();
-			$kept  = is_array( $stored['urls'] ?? null ) ? $stored['urls'] : array();
-			foreach ( $c['urls'] as $input ) {
-				if ( ! is_string( $input ) ) {
-					return self::bad( __( 'Specific URLs must be a list of rules.', 'hooksmith' ) );
-				}
-				// Stored rules are already normalized (decoded): normalizing them again would decode twice.
-				if ( in_array( $input, $kept, true ) ) {
-					$rules[] = $input;
-					continue;
-				}
-				$rule = self::normalize_rule( $input );
+			foreach ( $group as $rule ) {
+				$type = is_array( $rule ) && is_string( $rule['r'] ?? null ) ? $rule['r'] : '';
+				$rule = Rules::normalize( '' === $type ? array() : $rule, self::values( $stored, $type ) );
 				if ( is_wp_error( $rule ) ) {
 					return $rule;
 				}
 				$rules[] = $rule;
 			}
-			$c['urls'] = array_values( array_unique( $rules ) );
+			$out[] = $rules;
 		}
-
-		return array(
-			'where' => $c['where'],
-			'who'   => $c['who'],
-			'pages' => $c['pages'],
-			'urls'  => $c['urls'],
-		);
+		return array( 'groups' => $out );
 	}
 
 	/**
-	 * A condition its placements can never satisfy: Who before WordPress identifies the visitor, Specific pages
-	 * before WordPress knows the page, or Specific pages with Admin only. The first clash found.
+	 * Every stored list value of one rule type, across all groups.
 	 *
-	 * @param array<string,mixed>                         $conditions Normalized conditions.
-	 * @param array<int,array<string,mixed>>              $placements Normalized placements.
+	 * @param array<string,mixed> $conditions Conditions.
+	 * @param string              $type       Rule type.
+	 * @return array<int,mixed>
+	 */
+	private static function values( array $conditions, string $type ): array {
+		$out = array();
+		foreach ( (array) ( $conditions['groups'] ?? array() ) as $group ) {
+			foreach ( (array) $group as $rule ) {
+				if ( ( $rule['r'] ?? '' ) === $type && is_array( $rule['v'] ?? null ) ) {
+					$out = array_merge( $out, array_values( $rule['v'] ) );
+				}
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * A rule its placements can never satisfy: a visitor rule before WordPress identifies the visitor, a content
+	 * rule before WordPress knows the page, or a content rule in a group that only matches the admin. The first
+	 * clash found.
+	 *
+	 * @param array<string,mixed>            $conditions Normalized conditions.
+	 * @param array<int,array<string,mixed>> $placements Normalized placements.
 	 */
 	public static function placement_clash( array $conditions, array $placements ): ?\WP_Error {
-		$pages = null !== ( $conditions['pages'] ?? null );
-		if ( $pages && 'admin' === ( $conditions['where'] ?? 'any' ) ) {
-			return self::clash( __( "Specific pages can't be used with Admin only: no page is viewed in the admin.", 'hooksmith' ) );
+		$groups  = (array) ( $conditions['groups'] ?? array() );
+		$visitor = false;
+		$content = false;
+		foreach ( $groups as $group ) {
+			$pages = false;
+			$admin = false;
+			foreach ( $group as $rule ) {
+				$pages   = $pages || in_array( $rule['r'], Rules::CONTENT, true );
+				$visitor = $visitor || in_array( $rule['r'], Rules::VISITOR, true );
+				$admin   = $admin || ( 'where' === $rule['r'] && ( 'is' === $rule['op'] ? 'admin' : 'front' ) === $rule['v'] );
+			}
+			if ( $pages && $admin ) {
+				return self::clash( __( "Page and content rules can't be in a group that only matches the admin: no page is viewed there.", 'hooksmith' ) );
+			}
+			$content = $content || $pages;
 		}
 		foreach ( $placements as $placement ) {
 			$hook = (string) ( $placement['hook'] ?? '' );
-			if ( 'any' !== ( $conditions['who'] ?? 'any' ) && in_array( $hook, self::WHO_EARLY_HOOKS, true ) ) {
+			if ( $visitor && in_array( $hook, self::WHO_EARLY_HOOKS, true ) ) {
 				return self::clash(
 					sprintf(
 						/* translators: %s: placement name. */
@@ -163,11 +165,11 @@ final class Conditions {
 					)
 				);
 			}
-			if ( $pages && self::is_early( $hook ) ) {
+			if ( $content && self::is_early( $hook ) ) {
 				return self::clash(
 					sprintf(
 						/* translators: %s: placement name. */
-						__( "Specific pages can't be used with %s: WordPress doesn't know the page yet. Use a later placement such as Frontend head.", 'hooksmith' ),
+						__( "Page and content rules can't be used with %s: WordPress doesn't know the page yet. Use a later placement such as Frontend head.", 'hooksmith' ),
 						self::placement_label( $hook )
 					)
 				);
@@ -197,24 +199,27 @@ final class Conditions {
 	 * @param array<string,mixed> $conditions Conditions.
 	 */
 	public static function has_any( array $conditions ): bool {
-		return array_merge( self::DEFAULTS, array_intersect_key( $conditions, self::DEFAULTS ) ) !== self::DEFAULTS;
+		return ! empty( $conditions['groups'] );
 	}
 
 	/**
-	 * Pages not found on this site after an import, and all pages: [missing, total].
+	 * Values not found on this site after an import, and all list values: [missing, total].
 	 *
 	 * @param array<string,mixed> $conditions Conditions.
 	 * @return array{0:int,1:int}
 	 */
 	public static function missing_count( array $conditions ): array {
-		$pages = is_array( $conditions['pages'] ?? null ) ? $conditions['pages'] : array();
 		$gone  = 0;
-		foreach ( $pages as $page ) {
-			if ( isset( $page['missing'] ) ) {
-				++$gone;
+		$total = 0;
+		foreach ( (array) ( $conditions['groups'] ?? array() ) as $group ) {
+			foreach ( (array) $group as $rule ) {
+				foreach ( is_array( $rule['v'] ?? null ) ? $rule['v'] : array() as $value ) {
+					++$total;
+					$gone += is_array( $value ) && isset( $value['missing'] ) ? 1 : 0;
+				}
 			}
 		}
-		return array( $gone, count( $pages ) );
+		return array( $gone, $total );
 	}
 
 	/**
@@ -225,7 +230,11 @@ final class Conditions {
 	 */
 	public static function page_labels( array $conditions ): array {
 		$labels = array();
-		foreach ( self::page_ids( $conditions ) as $id ) {
+		foreach ( self::values( $conditions, 'page' ) as $page ) {
+			if ( ! isset( $page['id'] ) ) {
+				continue;
+			}
+			$id            = (int) $page['id'];
 			$post          = get_post( $id );
 			$labels[ $id ] = $post && 'trash' !== $post->post_status
 				? ( '' === $post->post_title ? '#' . $id : $post->post_title )
@@ -235,44 +244,128 @@ final class Conditions {
 	}
 
 	/**
-	 * Stored JSON as conditions; anything unreadable is "no conditions".
+	 * Stored JSON as conditions. An empty column means none. Anything else that can't be read gives a rule that
+	 * never matches: damaged conditions must not make a snippet run everywhere.
 	 *
 	 * @param string $json Column value.
 	 * @return array<string,mixed>
 	 */
 	public static function from_db( string $json ): array {
-		$c = json_decode( $json, true );
-		return is_array( $c ) ? array_merge( self::DEFAULTS, array_intersect_key( $c, self::DEFAULTS ) ) : self::DEFAULTS;
+		if ( '' === $json ) {
+			return self::DEFAULTS;
+		}
+		$never = array(
+			'groups' => array(
+				array(
+					array(
+						'r'  => 'url',
+						'op' => 'is',
+						'v'  => array(),
+					),
+				),
+			),
+		);
+		$c     = json_decode( $json, true );
+		if ( ! is_array( $c ) ) {
+			return $never;
+		}
+		if ( ! array_key_exists( 'groups', $c ) ) {
+			return array_diff_key( $c, array_flip( array( 'where', 'who', 'pages', 'urls' ) ) ) ? $never : self::from_legacy( $c );
+		}
+		if ( ! is_array( $c['groups'] ) ) {
+			return $never;
+		}
+		foreach ( $c['groups'] as $group ) {
+			if ( ! is_array( $group ) ) {
+				return $never;
+			}
+			foreach ( $group as $rule ) {
+				if ( ! is_array( $rule ) || ! is_string( $rule['r'] ?? null ) || ! is_string( $rule['op'] ?? null ) || ! array_key_exists( 'v', $rule ) ) {
+					return $never;
+				}
+			}
+		}
+		return array( 'groups' => array_values( $c['groups'] ) );
 	}
 
 	/**
-	 * The compact form the manifest keeps: only the conditions that are set, page ids without the missing entries
-	 * (so a pages condition whose pages are all missing is `p: []` and never matches). Null without conditions.
+	 * The step 2 shape ( where, who, pages, urls ) as one group.
+	 *
+	 * @param array<string,mixed> $old Old conditions, full or partial.
+	 * @return array<string,mixed>
+	 */
+	public static function from_legacy( array $old ): array {
+		$group = array();
+		foreach ( array(
+			'where' => 'where',
+			'who'   => 'login',
+			'pages' => 'page',
+			'urls'  => 'url',
+		) as $key => $type ) {
+			$value = $old[ $key ] ?? null;
+			if ( null !== $value && 'any' !== $value ) {
+				$group[] = array(
+					'r'  => $type,
+					'op' => 'is',
+					'v'  => $value,
+				);
+			}
+		}
+		return array( 'groups' => $group ? array( $group ) : array() );
+	}
+
+	/**
+	 * The first group in the step 2 shape, for the editor until it shows groups.
+	 *
+	 * @param array<string,mixed> $c Conditions.
+	 * @return array<string,mixed>
+	 */
+	public static function to_legacy( array $c ): array {
+		$out  = array(
+			'where' => 'any',
+			'who'   => 'any',
+			'pages' => null,
+			'urls'  => null,
+		);
+		$keys = array(
+			'where' => 'where',
+			'login' => 'who',
+			'page'  => 'pages',
+			'url'   => 'urls',
+		);
+		foreach ( $c['groups'][0] ?? array() as $rule ) {
+			$out[ $keys[ $rule['r'] ] ] = $rule['v'];
+		}
+		return $out;
+	}
+
+	/**
+	 * The compact form the manifest keeps, or null without conditions. Each group's rules are ordered cheapest
+	 * first; missing values are left out and the rule is marked. The empty `r` makes an older Hooksmith, which
+	 * reads it as "no URL rule matches", run nothing.
 	 *
 	 * @param array<string,mixed> $conditions Conditions.
 	 * @return array<string,mixed>|null
 	 */
 	public static function for_manifest( array $conditions ): ?array {
-		$c   = array_merge( self::DEFAULTS, array_intersect_key( $conditions, self::DEFAULTS ) );
-		$out = array();
-		if ( 'any' !== $c['where'] ) {
-			$out['w'] = $c['where'];
+		if ( ! self::has_any( $conditions ) ) {
+			return null;
 		}
-		if ( 'any' !== $c['who'] ) {
-			$out['u'] = $c['who'];
+		$groups = array();
+		foreach ( $conditions['groups'] as $group ) {
+			$rules = array_map( array( Rules::class, 'compact' ), array_values( $group ) );
+			usort( $rules, static fn( array $a, array $b ): int => Rules::cost( $a['r'] ) <=> Rules::cost( $b['r'] ) );
+			$groups[] = $rules;
 		}
-		if ( null !== $c['pages'] ) {
-			$out['p'] = self::page_ids( $c );
-		}
-		if ( null !== $c['urls'] ) {
-			$out['r'] = array_values( (array) $c['urls'] );
-		}
-		return $out ? $out : null;
+		return array(
+			'g' => $groups,
+			'r' => array(),
+		);
 	}
 
 	/**
-	 * Whether a snippet's conditions match the current request. Cheapest first; anything that can't be checked
-	 * yet doesn't match. Reads memory only.
+	 * Whether a snippet's conditions match the current request. Anything that can't be checked yet doesn't
+	 * match. Reads memory only.
 	 *
 	 * @param array<string,mixed>|null $c Compact conditions from the manifest.
 	 */
@@ -280,8 +373,17 @@ final class Conditions {
 		if ( null === $c ) {
 			return true;
 		}
+		if ( isset( $c['g'] ) ) {
+			return self::matches_groups( $c['g'] );
+		}
+		// A manifest written before the upgrade, met before it is rebuilt.
 		$group = array();
-		foreach ( array( 'w' => 'where', 'u' => 'login', 'r' => 'url', 'p' => 'page' ) as $key => $type ) {
+		foreach ( array(
+			'w' => 'where',
+			'u' => 'login',
+			'r' => 'url',
+			'p' => 'page',
+		) as $key => $type ) {
 			if ( array_key_exists( $key, $c ) ) {
 				$group[] = array(
 					'r'  => $type,
@@ -290,7 +392,6 @@ final class Conditions {
 				);
 			}
 		}
-		// Keys that are all unknown to this code give an empty group, which matches as it always did.
 		return ! $group || self::matches_groups( array( $group ) );
 	}
 
@@ -328,8 +429,8 @@ final class Conditions {
 	}
 
 	/**
-	 * Conditions as an export file carries them: each page as its post type and path, never its id. A deleted
-	 * page stays as an empty pair, so a pages condition never disappears in an export. Null without conditions.
+	 * Conditions as an export file carries them: values travel by name or path, never by id. Null without
+	 * conditions.
 	 *
 	 * @param array<string,mixed> $conditions Conditions.
 	 * @return array<string,mixed>|null
@@ -338,68 +439,38 @@ final class Conditions {
 		if ( ! self::has_any( $conditions ) ) {
 			return null;
 		}
-		$c = array_merge( self::DEFAULTS, array_intersect_key( $conditions, self::DEFAULTS ) );
-		if ( is_array( $c['pages'] ) ) {
-			$pages = array();
-			foreach ( $c['pages'] as $page ) {
-				if ( isset( $page['missing'] ) ) {
-					$pages[] = array(
-						'type' => (string) $page['missing']['type'],
-						'path' => (string) $page['missing']['path'],
-					);
-					continue;
-				}
-				$post    = get_post( (int) ( $page['id'] ?? 0 ) );
-				$pages[] = $post && 'trash' !== $post->post_status
-					? array(
-						'type' => $post->post_type,
-						'path' => (string) get_page_uri( $post ),
-					)
-					: array(
-						'type' => '',
-						'path' => '',
-					);
-			}
-			$c['pages'] = $pages;
-		}
-		return $c;
+		return array( 'groups' => self::each_rule( $conditions['groups'], array( Rules::class, 'export' ) ) );
 	}
 
 	/**
-	 * Conditions from an export file, with each page looked up on this site by type and path, never by id. Not
-	 * found, an empty path or a type this site can't show → a missing entry that never matches. Entries of the
-	 * wrong shape are left for normalize() to refuse.
+	 * Conditions from an export file, with each value looked up on this site. Files of versions 1 and 2 have the
+	 * step 2 shape. Entries of the wrong shape are left for normalize() to refuse.
 	 *
 	 * @param array<string,mixed> $raw Conditions from the file.
 	 * @return array<string,mixed>
 	 */
 	public static function import( array $raw ): array {
-		if ( ! isset( $raw['pages'] ) || ! is_array( $raw['pages'] ) ) {
-			return $raw;
+		if ( ! array_key_exists( 'groups', $raw ) ) {
+			$raw = self::from_legacy( $raw );
 		}
-		$pages = array();
-		foreach ( $raw['pages'] as $page ) {
-			if ( ! is_array( $page ) || ! is_string( $page['type'] ?? null ) || ! is_string( $page['path'] ?? null ) ) {
-				$pages[] = $page;
-				continue;
-			}
-			$type  = $page['type'];
-			$path  = $page['path'];
-			$found = '' !== $path && post_type_exists( $type ) && is_post_type_viewable( $type ) ? get_page_by_path( $path, OBJECT, $type ) : null;
-			// get_page_by_path() also searches attachments: only the exported type counts.
-			if ( $found instanceof \WP_Post && $type === $found->post_type && 'trash' !== $found->post_status ) {
-				$pages[] = array( 'id' => $found->ID );
-			} else {
-				$pages[] = array(
-					'missing' => array(
-						'type' => $type,
-						'path' => $path,
-					),
-				);
-			}
+		if ( is_array( $raw['groups'] ) ) {
+			$raw['groups'] = self::each_rule( $raw['groups'], array( Rules::class, 'import' ) );
 		}
-		$raw['pages'] = $pages;
 		return $raw;
+	}
+
+	/**
+	 * Run a callback on every well-formed rule.
+	 *
+	 * @param array<int,mixed> $groups Groups.
+	 * @param callable         $change Rule in, rule out.
+	 * @return array<int,mixed>
+	 */
+	private static function each_rule( array $groups, callable $change ): array {
+		return array_map(
+			static fn( $group ) => is_array( $group ) ? array_map( static fn( $rule ) => is_array( $rule ) ? $change( $rule ) : $rule, $group ) : $group,
+			$groups
+		);
 	}
 
 	/**
@@ -645,76 +716,6 @@ final class Conditions {
 	}
 
 	/**
-	 * Check a submitted page list.
-	 *
-	 * @param mixed     $pages  Submitted list.
-	 * @param int[]     $stored Page ids already stored on the snippet.
-	 * @return array<int,array<string,mixed>>|\WP_Error
-	 */
-	private static function normalize_pages( $pages, array $stored ) {
-		if ( ! is_array( $pages ) || ! array_is_list( $pages ) ) {
-			return self::bad( __( 'Specific pages must be a list of pages.', 'hooksmith' ) );
-		}
-		if ( ! $pages ) {
-			return self::bad( __( 'Choose at least one page, or remove the Specific pages condition.', 'hooksmith' ) );
-		}
-		if ( count( $pages ) > self::MAX_PAGES ) {
-			return self::bad( __( 'At most 100 pages.', 'hooksmith' ) );
-		}
-		$out  = array();
-		$seen = array();
-		foreach ( $pages as $page ) {
-			if ( is_array( $page ) && isset( $page['id'] ) && is_int( $page['id'] ) && $page['id'] > 0 ) {
-				$id = $page['id'];
-				if ( ! in_array( $id, $stored, true ) && ! self::viewable( $id ) ) {
-					/* translators: %d: page id. */
-					return self::bad( sprintf( __( "Page %d doesn't exist or can't be viewed.", 'hooksmith' ), $id ) );
-				}
-				if ( ! isset( $seen[ $id ] ) ) {
-					$seen[ $id ] = true;
-					$out[]       = array( 'id' => $id );
-				}
-			} elseif ( is_array( $page ) && isset( $page['missing'] ) && is_array( $page['missing'] ) && is_string( $page['missing']['type'] ?? null ) && is_string( $page['missing']['path'] ?? null ) ) {
-				$out[] = array(
-					'missing' => array(
-						'type' => $page['missing']['type'],
-						'path' => $page['missing']['path'],
-					),
-				);
-			} else {
-				return self::bad( __( 'Specific pages must be a list of pages.', 'hooksmith' ) );
-			}
-		}
-		return $out;
-	}
-
-	/**
-	 * Ids of the chosen pages (not the missing ones).
-	 *
-	 * @param array<string,mixed> $conditions Conditions.
-	 * @return int[]
-	 */
-	private static function page_ids( array $conditions ): array {
-		$ids = array();
-		foreach ( is_array( $conditions['pages'] ?? null ) ? $conditions['pages'] : array() as $page ) {
-			if ( is_array( $page ) && isset( $page['id'] ) ) {
-				$ids[] = (int) $page['id'];
-			}
-		}
-		return $ids;
-	}
-
-	/**
-	 * Whether an id is an existing, non-trashed item of a viewable post type.
-	 *
-	 * @param int $id Post id.
-	 */
-	private static function viewable( int $id ): bool {
-		$post = get_post( $id );
-		return $post && 'trash' !== $post->post_status && is_post_type_viewable( $post->post_type );
-	}
-
-	/**
 	 * Whether a placement runs before WordPress knows the page being viewed.
 	 *
 	 * @param string $hook Hook or @root.
@@ -736,7 +737,7 @@ final class Conditions {
 	 *
 	 * @param string $message Message.
 	 */
-	private static function bad( string $message ): \WP_Error {
+	public static function bad( string $message ): \WP_Error {
 		return new \WP_Error( 'hksm_bad_condition', $message, array( 'status' => 400 ) );
 	}
 

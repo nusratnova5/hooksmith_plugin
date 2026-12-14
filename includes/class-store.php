@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 final class Store {
 
-	const DB_VERSION = '5';
+	const DB_VERSION = '6';
 
 	/**
 	 * Columns of a snippet without its code, for lists and search.

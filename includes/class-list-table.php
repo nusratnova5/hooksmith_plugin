@@ -247,7 +247,7 @@ final class List_Table extends \WP_List_Table {
 		$title = '' === (string) $item['title'] ? __( '(untitled)', 'hooksmith' ) : (string) $item['title'];
 		$out   = '<strong><a class="row-title" href="' . esc_url( $edit ) . '">' . esc_html( $title ) . '</a></strong>';
 
-		if ( Conditions::from_db( (string) wp_json_encode( $item['conditions'] ) ) !== Conditions::DEFAULTS ) {
+		if ( Conditions::has_any( (array) $item['conditions'] ) ) {
 			$out .= ' <span class="hksm-badge">' . esc_html__( 'Conditions', 'hooksmith' ) . '</span>';
 		}
 		foreach ( Snippets::notes( Snippets::prepare( $item, false ) ) as $note ) {

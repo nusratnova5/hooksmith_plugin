@@ -53,15 +53,17 @@ final class Form {
 		}
 		if ( isset( $post['conditions'] ) && is_array( $post['conditions'] ) ) {
 			$sent                = $post['conditions'];
-			$input['conditions'] = array(
-				'where' => (string) ( $sent['where'] ?? 'any' ),
-				'who'   => (string) ( $sent['who'] ?? 'any' ),
-				// An unticked box means no condition; a ticked box with nothing in it is refused on save.
-				'pages' => empty( $sent['pages_on'] ) ? null : array_map(
-					static fn( $page ) => json_decode( (string) $page, true ),
-					array_values( (array) ( $sent['pages'] ?? array() ) )
-				),
-				'urls'  => empty( $sent['urls_on'] ) ? null : self::split( (string) ( $sent['urls'] ?? '' ), '/\r?\n/' ),
+			$input['conditions'] = Conditions::from_legacy(
+				array(
+					'where' => (string) ( $sent['where'] ?? 'any' ),
+					'who'   => (string) ( $sent['who'] ?? 'any' ),
+					// An unticked box means no condition; a ticked box with nothing in it is refused on save.
+					'pages' => empty( $sent['pages_on'] ) ? null : array_map(
+						static fn( $page ) => json_decode( (string) $page, true ),
+						array_values( (array) ( $sent['pages'] ?? array() ) )
+					),
+					'urls'  => empty( $sent['urls_on'] ) ? null : self::split( (string) ( $sent['urls'] ?? '' ), '/\r?\n/' ),
+				)
 			);
 		}
 		return $input;
@@ -163,7 +165,7 @@ final class Form {
 		$placements = $values['placements'] ? $values['placements'] : array(
 			array( 'hook' => 'php' === $type ? 'plugins_loaded' : 'wp_head' ),
 		);
-		$conditions = array_merge( Conditions::DEFAULTS, (array) $values['conditions'] );
+		$conditions = Conditions::to_legacy( (array) $values['conditions'] );
 
 		if ( $refused ) {
 			wp_admin_notice( esc_html( $refused['error']->get_error_message() ), array( 'type' => 'error' ) );
@@ -425,7 +427,7 @@ final class Form {
 		echo esc_html__( 'A page cache serves the same page to everyone. Exclude these pages from the cache, or this condition may not work.', 'hooksmith' ) . '</p>';
 
 		$pages  = $conditions['pages'];
-		$labels = Conditions::page_labels( $conditions );
+		$labels = Conditions::page_labels( Conditions::from_legacy( $conditions ) );
 		echo '<p><label><input type="checkbox" name="conditions[pages_on]" value="1" id="hksm-pages-on"' . checked( null !== $pages, true, false ) . '> ' . esc_html__( 'Only on specific pages', 'hooksmith' ) . '</label></p>';
 		echo '<div class="hksm-pages"><ul id="hksm-page-list">';
 		foreach ( (array) $pages as $page ) {

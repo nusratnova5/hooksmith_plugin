@@ -18,12 +18,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class Transfer {
 
 	const FORMAT  = 'hooksmith-snippets';
-	const VERSION = 2;
+	const VERSION = 3;
 
 	/**
-	 * Export versions an import accepts. Version 1 files have no conditions.
+	 * Export versions an import accepts. Version 1 files have no conditions; version 2 has no groups.
 	 */
-	const READS = array( 1, 2 );
+	const READS = array( 1, 2, 3 );
 
 	/**
 	 * Largest export, and largest import file accepted: 10 MB.
