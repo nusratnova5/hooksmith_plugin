@@ -543,6 +543,11 @@ final class Store {
 			if ( 'placements' === $key ) {
 				$value = wp_json_encode( array_values( (array) $value ) );
 			} elseif ( 'conditions' === $key ) {
+				// An older release reads only where/who/pages/urls. The empty urls list makes it run nothing
+				// instead of running a snippet with groups everywhere.
+				if ( ! empty( $value['groups'] ) ) {
+					$value['urls'] = array();
+				}
 				$value = wp_json_encode( $value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
 			} elseif ( 'tags' === $key ) {
 				$value = wp_json_encode( array_values( (array) $value ), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );

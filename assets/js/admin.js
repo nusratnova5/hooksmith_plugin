@@ -412,7 +412,7 @@
 		}
 
 		function restore( draft ) {
-			var checked = {};
+			var ticked = {};
 
 			placementRows().remove();
 			restoreRules( draft );
@@ -429,13 +429,29 @@
 				var input = form.find( '[name="' + field.name + '"]' ).not( '[type="hidden"]' );
 
 				if ( input.is( ':checkbox' ) ) {
-					checked[ field.name ] = checked[ field.name ] || input.val() === field.value;
+					// Several boxes share a name: each is told apart by its value.
+					ticked[ field.name + '\n' + field.value ] = field;
 				} else {
 					input.val( field.value );
 				}
 			} );
 			form.find( ':checkbox' ).each( function () {
-				this.checked = !! checked[ this.name ];
+				var key = this.name + '\n' + this.value;
+
+				this.checked = key in ticked;
+				delete ticked[ key ];
+			} );
+			// What is left was ticked but isn't offered now (not found on this site): put its box back.
+			Object.keys( ticked ).forEach( function ( key ) {
+				var field = ticked[ key ];
+				var box;
+
+				if ( 0 !== field.name.indexOf( 'conditions[' ) ) {
+					return;
+				}
+				box = $( '<input type="checkbox">' ).prop( { name: field.name, value: field.value, checked: true } );
+				form.find( '[name="' + field.name + '"]' ).last().closest( '.hksm-rule-value' ).append( box );
+				box.wrap( '<label class="hksm-check">' ).after( $( '<span>' ).text( ' ' + field.value ) );
 			} );
 			if ( editor ) {
 				editor.setValue( textarea.val() );

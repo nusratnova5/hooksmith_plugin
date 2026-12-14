@@ -130,6 +130,14 @@ final class Form {
 	 * @param array<string,mixed>|null $restore A version to fill the form with, from Snippets::revision().
 	 */
 	public static function render( ?array $row, ?array $refused = null, ?array $restore = null ): void {
+		// A save that arrived cut off has lost rules, so none of what it sent is shown: the stored conditions stay
+		// in the form, and a new snippet, which has none, is left switched off.
+		if ( ! empty( $refused['input']['conditions']['incomplete'] ) ) {
+			unset( $refused['input']['conditions'] );
+			if ( ! $row ) {
+				$refused['input']['enabled'] = false;
+			}
+		}
 		$values = array_merge(
 			array(
 				'title'       => '',

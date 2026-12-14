@@ -734,6 +734,15 @@ final class Runner {
 		// Inside an output buffer's handler, opening another buffer is a fatal error nothing can catch, and what is
 		// printed there is dropped anyway. WordPress flushes its buffers at shutdown, and filters the page in one.
 		$buffer = ! doing_filter( 'wp_template_enhancement_output_buffer' ) && ! did_action( 'shutdown' );
+		// Marked as running before the buffer opens: in a handler this can't detect, that call is a fatal error,
+		// and it must switch this snippet off instead of happening on every request.
+		$previous      = self::$current;
+		self::$current = array(
+			'id'        => $id,
+			'path'      => '',
+			'shortcode' => false,
+			'condition' => true,
+		);
 		if ( $buffer ) {
 			ob_start();
 		}
@@ -752,6 +761,7 @@ final class Runner {
 			while ( $buffer && ob_get_level() >= $level && ob_end_clean() ) {
 				continue; // Buffers the condition opened and left, then ours.
 			}
+			self::$current = $previous;
 			unset( self::$asking[ $id ] );
 		}
 	}
