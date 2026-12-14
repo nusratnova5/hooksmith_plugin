@@ -21,10 +21,13 @@ final class Rules {
 	 * Operators each rule type allows.
 	 */
 	const OPS = array(
-		'where' => array( 'is', 'not' ),
-		'login' => array( 'is' ),
-		'page'  => array( 'is', 'not' ),
-		'url'   => array( 'is', 'not' ),
+		'where'     => array( 'is', 'not' ),
+		'login'     => array( 'is' ),
+		'page'      => array( 'is', 'not' ),
+		'url'       => array( 'is', 'not' ),
+		'post_type' => array( 'is', 'not' ),
+		'parent'    => array( 'is', 'not' ),
+		'term'      => array( 'is', 'not' ),
 	);
 
 	/**
@@ -50,7 +53,7 @@ final class Rules {
 	 */
 	public static function types(): array {
 		return array(
-			'where' => array(
+			'where'     => array(
 				'label'   => __( 'Where', 'hooksmith' ),
 				'ops'     => self::OPS['where'],
 				'input'   => 'select',
@@ -59,7 +62,7 @@ final class Rules {
 					'admin' => __( 'Admin', 'hooksmith' ),
 				),
 			),
-			'login' => array(
+			'login'     => array(
 				'label'   => __( 'Login status', 'hooksmith' ),
 				'ops'     => self::OPS['login'],
 				'input'   => 'select',
@@ -69,19 +72,54 @@ final class Rules {
 				),
 				'varies'  => true,
 			),
-			'page'  => array(
+			'page'      => array(
 				'label'       => __( 'Page', 'hooksmith' ),
 				'ops'         => self::OPS['page'],
 				'input'       => 'search',
 				'source'      => 'post',
 				'placeholder' => __( 'Search pages…', 'hooksmith' ),
 			),
-			'url'   => array(
+			'url'       => array(
 				'label' => __( 'URL', 'hooksmith' ),
 				'ops'   => self::OPS['url'],
 				'input' => 'urls',
 			),
+			'post_type' => array(
+				'label'   => __( 'Post type', 'hooksmith' ),
+				'ops'     => self::OPS['post_type'],
+				'input'   => 'checks',
+				'choices' => self::post_types(),
+			),
+			'parent'    => array(
+				'label'       => __( 'Page parent', 'hooksmith' ),
+				'ops'         => self::OPS['parent'],
+				'input'       => 'search',
+				'source'      => 'post',
+				'placeholder' => __( 'Search parent pages…', 'hooksmith' ),
+			),
+			'term'      => array(
+				'label'       => __( 'Taxonomy term', 'hooksmith' ),
+				'ops'         => self::OPS['term'],
+				'input'       => 'search',
+				'source'      => 'term',
+				'placeholder' => __( 'Search terms…', 'hooksmith' ),
+			),
 		);
+	}
+
+	/**
+	 * Viewable post types, name => label.
+	 *
+	 * @return array<string,string>
+	 */
+	private static function post_types(): array {
+		$out = array();
+		foreach ( get_post_types( array(), 'objects' ) as $name => $type ) {
+			if ( is_post_type_viewable( $type ) ) {
+				$out[ $name ] = (string) $type->labels->singular_name;
+			}
+		}
+		return $out;
 	}
 
 	/**
@@ -91,18 +129,28 @@ final class Rules {
 	 * @return array<int,string>
 	 */
 	public static function labels( array $rule ): array {
-		$out = array();
+		$type = (string) ( $rule['r'] ?? '' );
+		$out  = array();
 		foreach ( array_values( (array) ( $rule['v'] ?? array() ) ) as $item ) {
 			if ( isset( $item['missing'] ) ) {
-				/* translators: %s: what was not found, such as a post type and path. */
-				$out[] = sprintf( __( 'Page not found: %s', 'hooksmith' ), implode( ' ', (array) $item['missing'] ) );
-				continue;
+				$what  = implode( ' ', (array) $item['missing'] );
+				$out[] = 'page' === $type || 'parent' === $type
+					/* translators: %s: post type and path of a page. */
+					? sprintf( __( 'Page not found: %s', 'hooksmith' ), $what )
+					/* translators: %s: name of what was not found. */
+					: sprintf( __( 'Not found: %s', 'hooksmith' ), $what );
+			} elseif ( 'term' === $type ) {
+				$term  = get_term( (int) ( $item['id'] ?? 0 ), (string) ( $item['tax'] ?? '' ) );
+				$out[] = $term instanceof \WP_Term ? $term->name : __( '(deleted term)', 'hooksmith' );
+			} elseif ( is_string( $item ) ) {
+				$out[] = $item;
+			} else {
+				$id    = (int) ( $item['id'] ?? 0 );
+				$post  = get_post( $id );
+				$out[] = $post && 'trash' !== $post->post_status
+					? ( '' === $post->post_title ? '#' . $id : $post->post_title )
+					: __( '(deleted page)', 'hooksmith' );
 			}
-			$id    = (int) ( $item['id'] ?? 0 );
-			$post  = get_post( $id );
-			$out[] = $post && 'trash' !== $post->post_status
-				? ( '' === $post->post_title ? '#' . $id : $post->post_title )
-				: __( '(deleted page)', 'hooksmith' );
 		}
 		return $out;
 	}
@@ -149,7 +197,23 @@ final class Rules {
 				$value = self::normalize_urls( $value, $kept );
 				break;
 			case 'page':
-				$value = self::normalize_pages( $value, $kept );
+				$value = self::normalize_pages( $value, $kept, __( 'A Page rule needs a list of pages.', 'hooksmith' ), __( 'Choose at least one page, or remove the Page rule.', 'hooksmith' ) );
+				break;
+			case 'parent':
+				$value = self::normalize_pages( $value, $kept, __( 'A Page parent rule needs a list of pages.', 'hooksmith' ), __( 'Choose at least one parent page, or remove the Page parent rule.', 'hooksmith' ) );
+				break;
+			case 'post_type':
+				$value = self::normalize_names(
+					$value,
+					$kept,
+					'is_post_type_viewable',
+					__( 'Choose at least one post type, or remove the Post type rule.', 'hooksmith' ),
+					/* translators: %s: post type name. */
+					__( "Post type %s doesn't exist or can't be viewed.", 'hooksmith' )
+				);
+				break;
+			case 'term':
+				$value = self::normalize_terms( $value, $kept );
 				break;
 		}
 		if ( is_wp_error( $value ) ) {
@@ -202,42 +266,130 @@ final class Rules {
 	 *
 	 * @param mixed            $pages Submitted list.
 	 * @param array<int,mixed> $kept  Stored entries.
+	 * @param string           $shape Message for a value that isn't a page list.
+	 * @param string           $none  Message for an empty list.
 	 * @return array<int,array<string,mixed>>|\WP_Error
 	 */
-	private static function normalize_pages( $pages, array $kept ) {
-		$shape = __( 'A Page rule needs a list of pages.', 'hooksmith' );
-		if ( ! is_array( $pages ) || ! array_is_list( $pages ) ) {
+	private static function normalize_pages( $pages, array $kept, string $shape, string $none ) {
+		$stored = array_column( $kept, 'id' );
+		return self::normalize_list(
+			$pages,
+			$shape,
+			$none,
+			static function ( $page ) use ( $stored, $shape ) {
+				if ( is_array( $page ) && isset( $page['id'] ) && is_int( $page['id'] ) && $page['id'] > 0 ) {
+					$id = $page['id'];
+					if ( ! in_array( $id, $stored, true ) && ! self::viewable( $id ) ) {
+						/* translators: %d: page id. */
+						return Conditions::bad( sprintf( __( "Page %d doesn't exist or can't be viewed.", 'hooksmith' ), $id ) );
+					}
+					return array( 'id' => $id );
+				}
+				if ( is_array( $page ) && is_string( $page['missing']['type'] ?? null ) && is_string( $page['missing']['path'] ?? null ) ) {
+					return array(
+						'missing' => array(
+							'type' => $page['missing']['type'],
+							'path' => $page['missing']['path'],
+						),
+					);
+				}
+				return Conditions::bad( $shape );
+			}
+		);
+	}
+
+	/**
+	 * Check a list of names (post types, roles).
+	 *
+	 * @param mixed            $names   Submitted list.
+	 * @param array<int,mixed> $kept    Stored entries, kept even if they no longer exist.
+	 * @param callable         $exists  Whether a name is usable.
+	 * @param string           $none    Message for an empty list.
+	 * @param string           $unknown Message for a name that isn't, with %s.
+	 * @return array<int,mixed>|\WP_Error
+	 */
+	private static function normalize_names( $names, array $kept, callable $exists, string $none, string $unknown ) {
+		return self::normalize_list(
+			$names,
+			$none,
+			$none,
+			static function ( $name ) use ( $kept, $exists, $none, $unknown ) {
+				if ( is_array( $name ) && is_string( $name['missing']['name'] ?? null ) ) {
+					return array( 'missing' => array( 'name' => $name['missing']['name'] ) );
+				}
+				if ( ! is_string( $name ) || '' === $name ) {
+					return Conditions::bad( $none );
+				}
+				return in_array( $name, $kept, true ) || $exists( $name ) ? $name : Conditions::bad( sprintf( $unknown, $name ) );
+			}
+		);
+	}
+
+	/**
+	 * Check a submitted term list.
+	 *
+	 * @param mixed            $terms Submitted list.
+	 * @param array<int,mixed> $kept  Stored entries.
+	 * @return array<int,array<string,mixed>>|\WP_Error
+	 */
+	private static function normalize_terms( $terms, array $kept ) {
+		$shape = __( 'A Taxonomy term rule needs a list of terms.', 'hooksmith' );
+		return self::normalize_list(
+			$terms,
+			$shape,
+			__( 'Choose at least one term, or remove the Taxonomy term rule.', 'hooksmith' ),
+			static function ( $term ) use ( $kept, $shape ) {
+				if ( is_array( $term ) && is_int( $term['id'] ?? null ) && is_string( $term['tax'] ?? null ) ) {
+					$entry = array(
+						'id'  => $term['id'],
+						'tax' => $term['tax'],
+					);
+					if ( in_array( $entry, $kept, true ) || ( taxonomy_exists( $entry['tax'] ) && get_term( $entry['id'], $entry['tax'] ) instanceof \WP_Term ) ) {
+						return $entry;
+					}
+					/* translators: %d: term id. */
+					return Conditions::bad( sprintf( __( "Term %d doesn't exist.", 'hooksmith' ), $entry['id'] ) );
+				}
+				if ( is_array( $term ) && is_string( $term['missing']['taxonomy'] ?? null ) && is_string( $term['missing']['slug'] ?? null ) ) {
+					return array(
+						'missing' => array(
+							'taxonomy' => $term['missing']['taxonomy'],
+							'slug'     => $term['missing']['slug'],
+						),
+					);
+				}
+				return Conditions::bad( $shape );
+			}
+		);
+	}
+
+	/**
+	 * A list of at most MAX_PAGES entries, each checked, duplicates merged.
+	 *
+	 * @param mixed    $items Submitted list.
+	 * @param string   $shape Message when it isn't a list.
+	 * @param string   $none  Message when it is empty.
+	 * @param callable $check Entry in, entry or WP_Error out.
+	 * @return array<int,mixed>|\WP_Error
+	 */
+	private static function normalize_list( $items, string $shape, string $none, callable $check ) {
+		if ( ! is_array( $items ) || ! array_is_list( $items ) ) {
 			return Conditions::bad( $shape );
 		}
-		if ( ! $pages ) {
-			return Conditions::bad( __( 'Choose at least one page, or remove the Page rule.', 'hooksmith' ) );
+		if ( ! $items ) {
+			return Conditions::bad( $none );
 		}
-		if ( count( $pages ) > Conditions::MAX_PAGES ) {
-			return Conditions::bad( __( 'At most 100 pages.', 'hooksmith' ) );
+		if ( count( $items ) > Conditions::MAX_PAGES ) {
+			return Conditions::bad( __( 'At most 100 items in a rule.', 'hooksmith' ) );
 		}
-		$stored = array_column( $kept, 'id' );
-		$out    = array();
-		$seen   = array();
-		foreach ( $pages as $page ) {
-			if ( is_array( $page ) && isset( $page['id'] ) && is_int( $page['id'] ) && $page['id'] > 0 ) {
-				$id = $page['id'];
-				if ( ! in_array( $id, $stored, true ) && ! self::viewable( $id ) ) {
-					/* translators: %d: page id. */
-					return Conditions::bad( sprintf( __( "Page %d doesn't exist or can't be viewed.", 'hooksmith' ), $id ) );
-				}
-				if ( ! isset( $seen[ $id ] ) ) {
-					$seen[ $id ] = true;
-					$out[]       = array( 'id' => $id );
-				}
-			} elseif ( is_array( $page ) && is_string( $page['missing']['type'] ?? null ) && is_string( $page['missing']['path'] ?? null ) ) {
-				$out[] = array(
-					'missing' => array(
-						'type' => $page['missing']['type'],
-						'path' => $page['missing']['path'],
-					),
-				);
-			} else {
-				return Conditions::bad( $shape );
+		$out = array();
+		foreach ( $items as $item ) {
+			$item = $check( $item );
+			if ( is_wp_error( $item ) ) {
+				return $item;
+			}
+			if ( ! in_array( $item, $out, true ) ) {
+				$out[] = $item;
 			}
 		}
 		return $out;
@@ -254,93 +406,138 @@ final class Rules {
 	}
 
 	/**
-	 * A stored rule as the manifest keeps it.
+	 * A stored rule as the manifest keeps it: list values that weren't found are left out and the rule marked.
 	 *
 	 * @param array<string,mixed> $rule Stored rule.
 	 * @return array<string,mixed>
 	 */
 	public static function compact( array $rule ): array {
-		if ( 'page' !== $rule['r'] ) {
+		if ( ! is_array( $rule['v'] ) || in_array( $rule['r'], array( 'url', 'time', 'day' ), true ) ) {
 			return $rule;
 		}
-		$pages     = (array) $rule['v'];
-		$rule['v'] = array_map( 'intval', array_column( $pages, 'id' ) );
-		if ( count( $rule['v'] ) !== count( $pages ) ) {
-			$rule['m'] = true;
+		$found = array();
+		foreach ( $rule['v'] as $item ) {
+			if ( is_array( $item ) && isset( $item['missing'] ) ) {
+				$rule['m'] = true;
+			} elseif ( 'term' === $rule['r'] ) {
+				$found[] = array( (string) $item['tax'], (int) $item['id'] );
+			} else {
+				$found[] = is_array( $item ) ? (int) $item['id'] : $item;
+			}
 		}
+		$rule['v'] = $found;
 		return $rule;
 	}
 
 	/**
-	 * A stored rule as an export file carries it. A deleted page stays as an empty pair, so a rule never loses
-	 * its value in an export.
+	 * A stored rule as an export file carries it: posts by type and path, terms by taxonomy and slug. One that
+	 * was deleted stays as an empty pair, so a rule never loses its value in an export.
 	 *
 	 * @param array<string,mixed> $rule Stored rule.
 	 * @return array<string,mixed>
 	 */
 	public static function export( array $rule ): array {
-		if ( 'page' !== ( $rule['r'] ?? '' ) ) {
+		$type = $rule['r'] ?? '';
+		if ( 'page' !== $type && 'parent' !== $type && 'term' !== $type ) {
 			return $rule;
 		}
-		$pages = array();
-		foreach ( (array) $rule['v'] as $page ) {
-			if ( isset( $page['missing'] ) ) {
-				$pages[] = array(
-					'type' => (string) $page['missing']['type'],
-					'path' => (string) $page['missing']['path'],
+		$out = array();
+		foreach ( (array) $rule['v'] as $item ) {
+			if ( isset( $item['missing'] ) ) {
+				$out[] = array_map( 'strval', $item['missing'] );
+			} elseif ( 'term' === $type ) {
+				$term  = get_term( (int) $item['id'], (string) $item['tax'] );
+				$out[] = array(
+					'taxonomy' => (string) $item['tax'],
+					'slug'     => $term instanceof \WP_Term ? $term->slug : '',
 				);
-				continue;
+			} else {
+				$post  = get_post( (int) ( $item['id'] ?? 0 ) );
+				$out[] = $post && 'trash' !== $post->post_status
+					? array(
+						'type' => $post->post_type,
+						'path' => (string) get_page_uri( $post ),
+					)
+					: array(
+						'type' => '',
+						'path' => '',
+					);
 			}
-			$post    = get_post( (int) ( $page['id'] ?? 0 ) );
-			$pages[] = $post && 'trash' !== $post->post_status
-				? array(
-					'type' => $post->post_type,
-					'path' => (string) get_page_uri( $post ),
-				)
-				: array(
-					'type' => '',
-					'path' => '',
-				);
 		}
-		$rule['v'] = $pages;
+		$rule['v'] = $out;
 		return $rule;
 	}
 
 	/**
-	 * A rule from an export file, with each page looked up on this site by type and path. Not found, an empty
-	 * path or a type this site can't show → a missing entry that never matches. An entry that isn't a type and
-	 * path pair (an id, say) is refused by normalize().
+	 * A rule from an export file, with each value looked up on this site by name. Not found → a missing entry
+	 * that never matches. An entry that carries an id instead of a name is refused by normalize().
 	 *
 	 * @param array<string,mixed> $rule Rule from the file.
 	 * @return array<string,mixed>
 	 */
 	public static function import( array $rule ): array {
-		if ( 'page' !== ( $rule['r'] ?? '' ) || ! is_array( $rule['v'] ?? null ) ) {
+		$type = $rule['r'] ?? '';
+		if ( ! is_array( $rule['v'] ?? null ) || ! in_array( $type, array( 'page', 'parent', 'term', 'post_type' ), true ) ) {
 			return $rule;
 		}
-		$pages = array();
-		foreach ( $rule['v'] as $page ) {
-			if ( ! is_array( $page ) || ! is_string( $page['type'] ?? null ) || ! is_string( $page['path'] ?? null ) ) {
-				$pages[] = false;
-				continue;
-			}
-			$type  = $page['type'];
-			$path  = $page['path'];
-			$found = '' !== $path && post_type_exists( $type ) && is_post_type_viewable( $type ) ? get_page_by_path( $path, OBJECT, $type ) : null;
-			// get_page_by_path() also searches attachments: only the exported type counts.
-			if ( $found instanceof \WP_Post && $type === $found->post_type && 'trash' !== $found->post_status ) {
-				$pages[] = array( 'id' => $found->ID );
-			} else {
-				$pages[] = array(
-					'missing' => array(
-						'type' => $type,
-						'path' => $path,
-					),
-				);
-			}
-		}
-		$rule['v'] = $pages;
+		$rule['v'] = array_map(
+			static function ( $item ) use ( $type ) {
+				if ( 'post_type' === $type ) {
+					return is_string( $item ) && ! is_post_type_viewable( $item ) ? array( 'missing' => array( 'name' => $item ) ) : $item;
+				}
+				return 'term' === $type ? self::import_term( $item ) : self::import_page( $item );
+			},
+			$rule['v']
+		);
 		return $rule;
+	}
+
+	/**
+	 * A page from a file.
+	 *
+	 * @param mixed $page { type, path }.
+	 * @return mixed
+	 */
+	private static function import_page( $page ) {
+		if ( ! is_array( $page ) || ! is_string( $page['type'] ?? null ) || ! is_string( $page['path'] ?? null ) ) {
+			return false;
+		}
+		$type  = $page['type'];
+		$path  = $page['path'];
+		$found = '' !== $path && post_type_exists( $type ) && is_post_type_viewable( $type ) ? get_page_by_path( $path, OBJECT, $type ) : null;
+		// get_page_by_path() also searches attachments: only the exported type counts.
+		return $found instanceof \WP_Post && $type === $found->post_type && 'trash' !== $found->post_status
+			? array( 'id' => $found->ID )
+			: array(
+				'missing' => array(
+					'type' => $type,
+					'path' => $path,
+				),
+			);
+	}
+
+	/**
+	 * A term from a file.
+	 *
+	 * @param mixed $term { taxonomy, slug }.
+	 * @return mixed
+	 */
+	private static function import_term( $term ) {
+		if ( ! is_array( $term ) || ! is_string( $term['taxonomy'] ?? null ) || ! is_string( $term['slug'] ?? null ) ) {
+			return false;
+		}
+		$found = '' !== $term['slug'] && taxonomy_exists( $term['taxonomy'] ) ? get_term_by( 'slug', $term['slug'], $term['taxonomy'] ) : false;
+		return $found instanceof \WP_Term
+			? array(
+				'id'  => $found->term_id,
+				'tax' => $term['taxonomy'],
+			)
+			: array(
+				'missing' => array(
+					'taxonomy' => $term['taxonomy'],
+					'slug'     => $term['slug'],
+				),
+			);
 	}
 
 	/**
@@ -377,8 +574,55 @@ final class Rules {
 					return null;
 				}
 				return null !== $post && in_array( $post->ID, (array) $value, true );
+			case 'post_type':
+				$post = self::viewed();
+				if ( false === $post ) {
+					return null;
+				}
+				return null !== $post && in_array( $post->post_type, (array) $value, true );
+			case 'parent':
+				$post = self::viewed();
+				if ( false === $post ) {
+					return null;
+				}
+				return null !== $post && in_array( $post->post_parent, (array) $value, true );
+			case 'term':
+				$post = self::viewed();
+				if ( false === $post ) {
+					return null;
+				}
+				return null === $post ? false : self::has_term( $post, (array) $value );
 		}
 		return null;
+	}
+
+	/**
+	 * Whether a post has any of some terms, read from the object cache only: has_term() may query. A taxonomy
+	 * that is gone, or terms that aren't cached, make the answer unknown.
+	 *
+	 * @param \WP_Post                          $post  Viewed post.
+	 * @param array<int,array{0:string,1:int}>  $terms Taxonomy and term id pairs.
+	 */
+	private static function has_term( \WP_Post $post, array $terms ): ?bool {
+		$answer = false;
+		foreach ( $terms as list( $taxonomy, $id ) ) {
+			if ( ! taxonomy_exists( $taxonomy ) ) {
+				$answer = null;
+				continue;
+			}
+			if ( ! is_object_in_taxonomy( $post->post_type, $taxonomy ) ) {
+				continue;
+			}
+			$cached = wp_cache_get( $post->ID, $taxonomy . '_relationships' );
+			if ( ! is_array( $cached ) ) {
+				$answer = null;
+				continue;
+			}
+			if ( in_array( $id, array_map( 'intval', $cached ), true ) ) {
+				return true;
+			}
+		}
+		return $answer;
 	}
 
 	/**

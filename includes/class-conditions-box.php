@@ -124,6 +124,20 @@ final class Conditions_Box {
 				echo '</select>';
 				break;
 
+			case 'checks':
+				$chosen = array_values( (array) $value );
+				foreach ( $info['choices'] as $key => $label ) {
+					self::check( $name, (string) $key, $label, in_array( $key, $chosen, true ) );
+				}
+				// A value that isn't offered now (not found, or its plugin is off) stays ticked until unticked.
+				$labels = Rules::labels( $rule );
+				foreach ( $chosen as $i => $item ) {
+					if ( is_array( $item ) || ! isset( $info['choices'][ $item ] ) ) {
+						self::check( $name, is_array( $item ) ? (string) wp_json_encode( $item ) : (string) $item, $labels[ $i ] ?? '', true );
+					}
+				}
+				break;
+
 			case 'urls':
 				// The parser drops one newline right after <textarea>, so one is always added before the value.
 				echo '<textarea name="' . esc_attr( $name ) . '" class="widefat code" rows="3" aria-label="' . esc_attr__( 'URL rules, one per line', 'hooksmith' ) . '">' . "\n" . esc_textarea( implode( "\n", (array) $value ) ) . '</textarea>';
@@ -145,6 +159,18 @@ final class Conditions_Box {
 	}
 
 	/**
+	 * One tick box of a list rule.
+	 *
+	 * @param string $name    Field name.
+	 * @param string $value   Value.
+	 * @param string $label   Label.
+	 * @param bool   $checked Ticked.
+	 */
+	private static function check( string $name, string $value, string $label, bool $checked ): void {
+		echo '<label class="hksm-check"><input type="checkbox" name="' . esc_attr( $name ) . '[]" value="' . esc_attr( $value ) . '"' . checked( $checked, true, false ) . '> ' . esc_html( $label ) . '</label> ';
+	}
+
+	/**
 	 * The conditions a form sent, in the shape Conditions::normalize() takes. A form that lost fields on the way
 	 * (PHP's max_input_vars) has no closing marker and is marked incomplete, so rules are never dropped unnoticed.
 	 *
@@ -163,6 +189,12 @@ final class Conditions_Box {
 				$type = (string) ( $rule['r'] ?? '' );
 				$v    = $rule['v'] ?? '';
 				switch ( $types[ $type ]['input'] ?? '' ) {
+					case 'checks':
+						$v = array_map(
+							static fn( $item ) => str_starts_with( (string) $item, '{' ) ? json_decode( (string) $item, true ) : (string) $item,
+							array_values( (array) ( $v ? $v : array() ) )
+						);
+						break;
 					case 'urls':
 						$v = Form::split( is_string( $v ) ? $v : '', '/\r?\n/' );
 						break;

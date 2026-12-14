@@ -256,7 +256,10 @@
 		}
 
 		function searchChoice( source, row ) {
-			return { label: plainText( row.title ) || '#' + row.id, value: { id: row.id } };
+			// A term search names each term's taxonomy as its type.
+			var value = 'term' === source ? { id: row.id, tax: row.type } : { id: row.id };
+
+			return { label: plainText( row.title ) || '#' + row.id, value: value };
 		}
 
 		// The hidden field carries the whole list as one value, so long lists stay within PHP's input limit.
