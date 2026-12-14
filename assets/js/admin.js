@@ -224,6 +224,10 @@
 								respond( [] );
 							} );
 					},
+					// Arrowing through suggestions would otherwise put their value, an id, in the box.
+					focus: function () {
+						return false;
+					},
 					select: function ( event, ui ) {
 						var box = $( this ).closest( '.hksm-rule-value' );
 						var value = JSON.stringify( ui.item.value );

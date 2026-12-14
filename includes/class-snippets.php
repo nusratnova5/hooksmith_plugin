@@ -169,9 +169,12 @@ final class Snippets {
 					);
 					break;
 				case 'shortcode_clash':
-					$names = array_values( array_filter( array_column( $placements, 'shortcode' ) ) );
-					/* translators: %s: shortcode name. */
-					$notes[] = sprintf( __( '[%s] is also registered by WordPress, the theme or another plugin; one of them replaces the other. Rename it.', 'hooksmith' ), $names[0] ?? '' );
+					foreach ( array_filter( array_column( $placements, 'shortcode' ) ) as $name ) {
+						if ( shortcode_exists( (string) $name ) ) {
+							/* translators: %s: shortcode name. */
+							$notes[] = sprintf( __( '[%s] is also registered by WordPress, the theme or another plugin; one of them replaces the other. Rename it.', 'hooksmith' ), $name );
+						}
+					}
 					break;
 			}
 		}
@@ -186,6 +189,12 @@ final class Snippets {
 	 * @return array<string,mixed>|\WP_Error
 	 */
 	public static function validate( array $input ) {
+		// Said plainly: the schema's answer to an empty name is its pattern.
+		foreach ( (array) ( $input['placements'] ?? array() ) as $placement ) {
+			if ( is_array( $placement ) && isset( $placement['hook'] ) && '' === $placement['hook'] ) {
+				return self::bad_param( __( 'Enter a name for the custom hook.', 'hooksmith' ) );
+			}
+		}
 		$args       = self::args();
 		$input      = array_intersect_key( $input, $args );
 		$properties = array();

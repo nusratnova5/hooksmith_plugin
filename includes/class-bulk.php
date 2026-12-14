@@ -46,6 +46,9 @@ final class Bulk {
 			return new \WP_Error( 'hksm_bad_ids', sprintf( __( 'Choose between 1 and %d snippets.', 'hooksmith' ), self::MAX_IDS ), array( 'status' => 400 ) );
 		}
 
+		if ( 'move' === $action && $folder < 0 ) {
+			return new \WP_Error( 'hksm_bad_folder', __( 'Choose a folder.', 'hooksmith' ), array( 'status' => 400 ) );
+		}
 		if ( 'move' === $action && 0 !== $folder && ! Folders::exists( $folder ) ) {
 			return new \WP_Error( 'hksm_bad_folder', __( 'That folder does not exist.', 'hooksmith' ), array( 'status' => 400 ) );
 		}
