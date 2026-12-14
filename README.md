@@ -116,7 +116,7 @@ On upgrade, every existing PHP snippet that returns a value at its own level and
 
 - **Shortcodes:** PHP shortcode snippets get `$atts`, `$content` and `$tag`, exactly as WordPress passes them. They can `echo` or `return` their output; echoed output comes first. An array or object return adds nothing and is recorded as a warning.
 - **Root runs first:** Hooksmith keeps itself first in each site's `active_plugins`, so Root snippets run before other plugins load. Other plugins' functions aren't available there yet: use Plugins loaded for that. Network-active plugins and mu-plugins always load earlier. `active_sitewide_plugins` is never changed.
-- **Warnings are recorded:** the first warning, notice or deprecation a snippet raises in a request is shown on the snippet, which stays on. The same warning again causes no database write. Every error still reaches any error handler installed before Hooksmith, unchanged.
+- **Warnings are recorded:** the first warning, notice or deprecation a snippet raises in a request is shown on the snippet, which stays on. A snippet that stays on has a new error written only when it comes from somewhere else: a warning from another line or of another kind, an exception from another line. So the stored message is the first one seen, a warning never replaces a stored exception, and changing text causes no database writes. Clear error, or saving new code, starts over. Every error still reaches any error handler installed before Hooksmith, unchanged.
 - **Save rules:**
   - CSS, JS and HTML can't be placed on hooks that run before the page prints (`init`, `wp_loaded`, `template_redirect`, `wp_ajax_*`, `rest_*` and others; the list is `Snippets::NON_OUTPUT_HOOKS`).
   - A shortcode name that WordPress, the theme or another plugin registered is refused.
@@ -131,7 +131,7 @@ On upgrade, every existing PHP snippet that returns a value at its own level and
 
 Safe Mode stops every snippet from running, without needing to log in. Turn it on in either of these ways:
 
-- **Secret link:** any URL with `?hksm_safe_mode=<key>`. The admin page shows the link with Copy and Regenerate buttons. A valid key sets an HttpOnly, SameSite=Lax cookie for one hour (an HMAC of the key, never the key), so you can browse wp-admin and fix things. `?hksm_safe_mode=off` clears it. When a snippet causes a fatal error, admins also see this link on WordPress's error page (nobody else does).
+- **Secret link:** any URL with `?hksm_safe_mode=<key>`. The admin page shows the link with Copy and Regenerate buttons. A valid key sets an HttpOnly, SameSite=Lax cookie for one hour (an HMAC of the key, never the key), so you can browse wp-admin and fix things. A browser is then redirected to the same address without the key, so it doesn't stay in the history. It can still appear in the web server's access log: Regenerate if that matters. `?hksm_safe_mode=off` clears it. When a snippet causes a fatal error, admins also see this link on WordPress's error page (nobody else does).
 - **Constant:** add `define( 'HKSM_SAFE_MODE', true );` to `wp-config.php`.
 
 Snippets also never run on Hooksmith's own admin pages, so a broken snippet can't break the editor used to fix it.
