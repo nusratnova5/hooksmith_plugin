@@ -52,19 +52,7 @@ final class Form {
 			}
 		}
 		if ( isset( $post['conditions'] ) && is_array( $post['conditions'] ) ) {
-			$sent                = $post['conditions'];
-			$input['conditions'] = Conditions::from_legacy(
-				array(
-					'where' => (string) ( $sent['where'] ?? 'any' ),
-					'who'   => (string) ( $sent['who'] ?? 'any' ),
-					// An unticked box means no condition; a ticked box with nothing in it is refused on save.
-					'pages' => empty( $sent['pages_on'] ) ? null : array_map(
-						static fn( $page ) => json_decode( (string) $page, true ),
-						array_values( (array) ( $sent['pages'] ?? array() ) )
-					),
-					'urls'  => empty( $sent['urls_on'] ) ? null : self::split( (string) ( $sent['urls'] ?? '' ), '/\r?\n/' ),
-				)
-			);
+			$input['conditions'] = Conditions_Box::from_post( $post['conditions'] );
 		}
 		return $input;
 	}
@@ -76,7 +64,7 @@ final class Form {
 	 * @param string $pattern Separator.
 	 * @return string[]
 	 */
-	private static function split( string $text, string $pattern ): array {
+	public static function split( string $text, string $pattern ): array {
 		return array_values( array_filter( array_map( 'trim', (array) preg_split( $pattern, $text ) ), static fn( string $part ): bool => '' !== $part ) );
 	}
 
@@ -165,7 +153,6 @@ final class Form {
 		$placements = $values['placements'] ? $values['placements'] : array(
 			array( 'hook' => 'php' === $type ? 'plugins_loaded' : 'wp_head' ),
 		);
-		$conditions = Conditions::to_legacy( (array) $values['conditions'] );
 
 		if ( $refused ) {
 			wp_admin_notice( esc_html( $refused['error']->get_error_message() ), array( 'type' => 'error' ) );
@@ -210,10 +197,12 @@ final class Form {
 		echo '<textarea name="description" id="hksm-description" class="widefat" rows="3">' . "\n" . esc_textarea( (string) $values['description'] ) . '</textarea></p>';
 
 		self::placements_box( $placements, $type );
-		self::conditions_box( $conditions );
+		Conditions_Box::render( isset( $values['conditions']['groups'] ) ? $values['conditions'] : Conditions::DEFAULTS );
 		self::organise_box( $values );
 
 		submit_button( __( 'Save', 'hooksmith' ) );
+		// The last field of the form: without it, PHP cut the request short.
+		echo '<input type="hidden" name="conditions[complete]" value="1">';
 		echo '</form>';
 
 		if ( $row ) {
@@ -388,65 +377,6 @@ final class Form {
 		echo '<button type="button" class="button-link button-link-delete hksm-remove-placement">' . esc_html__( 'Remove placement', 'hooksmith' ) . '</button>';
 		echo '<p class="description hksm-help">' . esc_html( $text ) . '</p>';
 		echo '</div>';
-	}
-
-	/**
-	 * Where, Who, Specific pages and Specific URLs.
-	 *
-	 * @param array<string,mixed> $conditions Conditions.
-	 */
-	private static function conditions_box( array $conditions ): void {
-		$choices = array(
-			'where' => array(
-				__( 'Where', 'hooksmith' ),
-				array(
-					'any'   => __( 'Everywhere', 'hooksmith' ),
-					'front' => __( 'Front end only', 'hooksmith' ),
-					'admin' => __( 'Admin only', 'hooksmith' ),
-				),
-			),
-			'who'   => array(
-				__( 'Who', 'hooksmith' ),
-				array(
-					'any' => __( 'Everyone', 'hooksmith' ),
-					'in'  => __( 'Logged in', 'hooksmith' ),
-					'out' => __( 'Logged out', 'hooksmith' ),
-				),
-			),
-		);
-
-		echo '<div class="postbox hksm-box"><div class="inside"><h2>' . esc_html__( 'Conditions', 'hooksmith' ) . '</h2><p>';
-		foreach ( $choices as $key => list( $label, $options ) ) {
-			echo '<label>' . esc_html( $label ) . ' <select name="conditions[' . esc_attr( $key ) . ']" id="hksm-' . esc_attr( $key ) . '">';
-			foreach ( $options as $value => $text ) {
-				echo '<option value="' . esc_attr( $value ) . '"' . selected( $value, (string) $conditions[ $key ], false ) . '>' . esc_html( $text ) . '</option>';
-			}
-			echo '</select></label> ';
-		}
-		echo '</p><p class="hksm-cache-warning"' . ( 'any' === $conditions['who'] ? ' hidden' : '' ) . '>';
-		echo esc_html__( 'A page cache serves the same page to everyone. Exclude these pages from the cache, or this condition may not work.', 'hooksmith' ) . '</p>';
-
-		$pages  = $conditions['pages'];
-		$labels = Conditions::page_labels( Conditions::from_legacy( $conditions ) );
-		echo '<p><label><input type="checkbox" name="conditions[pages_on]" value="1" id="hksm-pages-on"' . checked( null !== $pages, true, false ) . '> ' . esc_html__( 'Only on specific pages', 'hooksmith' ) . '</label></p>';
-		echo '<div class="hksm-pages"><ul id="hksm-page-list">';
-		foreach ( (array) $pages as $page ) {
-			if ( isset( $page['missing'] ) ) {
-				/* translators: %s: post type and path of a page that was not found. */
-				$label = sprintf( __( 'Page not found: %s', 'hooksmith' ), $page['missing']['type'] . ' ' . $page['missing']['path'] );
-			} else {
-				$label = $labels[ (int) ( $page['id'] ?? 0 ) ] ?? '#' . (int) ( $page['id'] ?? 0 );
-			}
-			echo '<li><input type="hidden" name="conditions[pages][]" value="' . esc_attr( (string) wp_json_encode( $page ) ) . '"><span>' . esc_html( $label ) . '</span> ';
-			echo '<button type="button" class="button-link button-link-delete hksm-remove-page">' . esc_html__( 'Remove', 'hooksmith' ) . '</button></li>';
-		}
-		echo '</ul><input type="search" id="hksm-page-search" class="regular-text" placeholder="' . esc_attr__( 'Search pages…', 'hooksmith' ) . '" aria-label="' . esc_attr__( 'Search pages…', 'hooksmith' ) . '"></div>';
-
-		$urls = $conditions['urls'];
-		echo '<p><label><input type="checkbox" name="conditions[urls_on]" value="1" id="hksm-urls-on"' . checked( null !== $urls, true, false ) . '> ' . esc_html__( 'Only on specific URLs', 'hooksmith' ) . '</label></p>';
-		echo '<div class="hksm-urls"><textarea name="conditions[urls]" class="widefat code" rows="3" aria-label="' . esc_attr__( 'URL rules, one per line', 'hooksmith' ) . '">' . "\n" . esc_textarea( implode( "\n", (array) $urls ) ) . '</textarea>';
-		echo '<p class="description">' . esc_html__( 'One path per line, such as /shop or /blog/*.', 'hooksmith' ) . '</p></div>';
-		echo '</div></div>';
 	}
 
 	/**

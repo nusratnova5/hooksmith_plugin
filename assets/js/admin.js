@@ -1,5 +1,5 @@
 /**
- * Hooksmith admin screens. Everything works without this file except adding placements and searching pages.
+ * Hooksmith admin screens. Everything works without this file except adding placements and conditions.
  */
 /* global jQuery, wp, hksmAdmin */
 ( function ( $ ) {
@@ -181,70 +181,58 @@
 
 		/* Conditions. */
 
+		var nextGroup = 1000;
+		var nextRule = 1000;
+
 		function refreshConditions() {
-			$( '.hksm-pages' ).toggle( $( '#hksm-pages-on' ).prop( 'checked' ) );
-			$( '.hksm-urls' ).toggle( $( '#hksm-urls-on' ).prop( 'checked' ) );
-			$( '.hksm-cache-warning' ).prop( 'hidden', 'any' === $( '#hksm-who' ).val() );
+			var varies = form.find( '.hksm-groups .hksm-rule' ).is( function () {
+				return -1 !== ( data.varies || [] ).indexOf( $( this ).attr( 'data-rule' ) );
+			} );
+
+			$( '.hksm-cache-warning' ).prop( 'hidden', ! varies );
 		}
 
-		function addPage( value, label ) {
-			var item = $( '<li>' );
+		function ruleRow( type, g, r ) {
+			var html = $( '.hksm-rule-template[data-type="' + type + '"]' ).html();
 
-			item.append( $( '<input type="hidden" name="conditions[pages][]">' ).val( value ) );
-			item.append( $( '<span>' ).text( label ) );
-			item.append( ' ' );
-			item.append(
-				$( '<button type="button" class="button-link button-link-delete hksm-remove-page">' ).text(
-					data.i18n.removePage
-				)
-			);
-			$( '#hksm-page-list' ).append( item );
+			return $( html.replace( /__g__/g, g ).replace( /__r__/g, r ).trim() );
 		}
 
-		function pageList() {
-			return $( '#hksm-page-list li' )
-				.map( function () {
-					return { value: $( this ).find( 'input' ).val(), label: $( this ).find( 'span' ).text() };
-				} )
-				.get();
+		function addGroup( g ) {
+			var group = $( $( '#hksm-group-template' ).html().replace( /__g__/g, g ).trim() );
+
+			$( '.hksm-groups' ).append( group );
+			return group;
 		}
 
-		$( '#hksm-pages-on, #hksm-urls-on, #hksm-who' ).on( 'change', refreshConditions );
-		form.on( 'click', '.hksm-remove-page', function () {
-			$( this ).closest( 'li' ).remove();
-		} );
+		function watchSearch( input ) {
+			var source = input.attr( 'data-source' );
 
-		if ( $.fn.autocomplete && window.wp && wp.apiFetch ) {
-			$( '#hksm-page-search' )
+			if ( ! $.fn.autocomplete || ! window.wp || ! wp.apiFetch ) {
+				return;
+			}
+			input
 				.autocomplete( {
 					minLength: 2,
 					delay: 300,
 					source: function ( request, respond ) {
-						wp.apiFetch( {
-							path: '/wp/v2/search?type=post&per_page=20&search=' + encodeURIComponent( request.term ),
-						} )
+						wp.apiFetch( { path: searchPath( source, request.term ) } )
 							.then( function ( rows ) {
-								respond(
-									rows.map( function ( row ) {
-										// Titles arrive with HTML entities.
-										var title = new window.DOMParser().parseFromString( row.title, 'text/html' )
-											.documentElement.textContent;
-										return { label: title || '#' + row.id, value: row.id };
-									} )
-								);
+								respond( rows.map( searchChoice.bind( null, source ) ) );
 							} )
 							.catch( function () {
 								respond( [] );
 							} );
 					},
 					select: function ( event, ui ) {
-						var value = JSON.stringify( { id: ui.item.value } );
-						var listed = pageList().some( function ( page ) {
-							return page.value === value;
+						var box = $( this ).closest( '.hksm-rule-value' );
+						var value = JSON.stringify( ui.item.value );
+						var listed = box.find( 'li' ).is( function () {
+							return $( this ).attr( 'data-value' ) === value;
 						} );
 
 						if ( ! listed ) {
-							addPage( value, ui.item.label );
+							addItem( box, value, ui.item.label );
 						}
 						this.value = '';
 						return false;
@@ -256,6 +244,145 @@
 						event.preventDefault();
 					}
 				} );
+		}
+
+		function searchPath( source, term ) {
+			return '/wp/v2/search?type=' + source + '&per_page=20&search=' + encodeURIComponent( term );
+		}
+
+		// Titles arrive with HTML entities.
+		function plainText( html ) {
+			return new window.DOMParser().parseFromString( html, 'text/html' ).documentElement.textContent;
+		}
+
+		function searchChoice( source, row ) {
+			return { label: plainText( row.title ) || '#' + row.id, value: { id: row.id } };
+		}
+
+		// The hidden field carries the whole list as one value, so long lists stay within PHP's input limit.
+		function syncItems( box ) {
+			box.find( '.hksm-items-value' ).val(
+				'[' +
+					box
+						.find( '.hksm-items li' )
+						.map( function () {
+							return $( this ).attr( 'data-value' );
+						} )
+						.get()
+						.join( ',' ) +
+					']'
+			);
+		}
+
+		function addItem( box, value, label ) {
+			var item = $( '<li>' ).attr( 'data-value', value );
+
+			item.append( $( '<span>' ).text( label ) );
+			item.append( ' ' );
+			item.append(
+				$( '<button type="button" class="button-link button-link-delete hksm-remove-item">' ).text(
+					data.i18n.removeItem
+				)
+			);
+			box.find( '.hksm-items' ).append( item );
+			syncItems( box );
+		}
+
+		form.on( 'click', '.hksm-add-group', function () {
+			var group = addGroup( nextGroup++ );
+
+			group.find( '.hksm-rules' ).append( ruleRow( 'where', group.attr( 'data-g' ), nextRule++ ) );
+			refreshConditions();
+		} );
+		form.on( 'click', '.hksm-add-rule', function () {
+			var group = $( this ).closest( '.hksm-group' );
+
+			group.find( '.hksm-rules' ).append( ruleRow( 'where', group.attr( 'data-g' ), nextRule++ ) );
+			refreshConditions();
+		} );
+		form.on( 'change', '.hksm-rule-type', function () {
+			var rule = $( this ).closest( '.hksm-rule' );
+			var row = ruleRow( $( this ).val(), rule.closest( '.hksm-group' ).attr( 'data-g' ), nextRule++ );
+
+			rule.replaceWith( row );
+			row.find( '.hksm-search' ).each( function () {
+				watchSearch( $( this ) );
+			} );
+			refreshConditions();
+		} );
+		form.on( 'click', '.hksm-remove-rule', function () {
+			var group = $( this ).closest( '.hksm-group' );
+
+			$( this ).closest( '.hksm-rule' ).remove();
+			// A group with no rules would be refused on save.
+			if ( ! group.find( '.hksm-rule' ).length ) {
+				group.remove();
+			}
+			refreshConditions();
+		} );
+		form.on( 'click', '.hksm-remove-group', function () {
+			$( this ).closest( '.hksm-group' ).remove();
+			refreshConditions();
+		} );
+		form.on( 'click', '.hksm-remove-item', function () {
+			var box = $( this ).closest( '.hksm-rule-value' );
+
+			$( this ).closest( 'li' ).remove();
+			syncItems( box );
+		} );
+		form.find( '.hksm-groups .hksm-search' ).each( function () {
+			watchSearch( $( this ) );
+		} );
+
+		// The draft keeps each list's names beside its values; the fields alone only hold ids.
+		function itemNames() {
+			var names = {};
+
+			form.find( '.hksm-groups .hksm-items-value' ).each( function () {
+				names[ this.name ] = $( this )
+					.closest( '.hksm-rule-value' )
+					.find( '.hksm-items li span' )
+					.map( function () {
+						return $( this ).text();
+					} )
+					.get();
+			} );
+			return names;
+		}
+
+		function restoreRules( draft ) {
+			$( '.hksm-groups' ).empty();
+			draft.fields.forEach( function ( field ) {
+				var match = field.name.match( /^conditions\[groups\]\[(\d+)\]\[(\d+)\]\[r\]$/ );
+				var group, row;
+
+				if ( ! match ) {
+					return;
+				}
+				group = $( '.hksm-group[data-g="' + match[ 1 ] + '"]' );
+				if ( ! group.length ) {
+					group = addGroup( match[ 1 ] );
+				}
+				row = ruleRow( field.value, match[ 1 ], match[ 2 ] );
+				group.find( '.hksm-rules' ).append( row );
+				row.find( '.hksm-search' ).each( function () {
+					watchSearch( $( this ) );
+				} );
+				nextGroup = Math.max( nextGroup, parseInt( match[ 1 ], 10 ) + 1 );
+				nextRule = Math.max( nextRule, parseInt( match[ 2 ], 10 ) + 1 );
+			} );
+			draft.fields.forEach( function ( field ) {
+				var names = ( draft.names || {} )[ field.name ];
+				var box;
+
+				if ( ! names ) {
+					return;
+				}
+				box = form.find( '[name="' + field.name + '"]' ).closest( '.hksm-rule-value' );
+				JSON.parse( field.value ).forEach( function ( value, i ) {
+					addItem( box, JSON.stringify( value ), names[ i ] );
+				} );
+			} );
 		}
 
 		/* Unsaved changes and the draft copy. */
@@ -281,10 +408,7 @@
 			var checked = {};
 
 			placementRows().remove();
-			$( '#hksm-page-list' ).empty();
-			draft.pages.forEach( function ( page ) {
-				addPage( page.value, page.label );
-			} );
+			restoreRules( draft );
 			draft.fields.forEach( function ( field ) {
 				var match = field.name.match( /^placements\[(\d+)\]\[preset\]$/ );
 				if ( 'type' === field.name ) {
@@ -297,9 +421,6 @@
 			draft.fields.forEach( function ( field ) {
 				var input = form.find( '[name="' + field.name + '"]' ).not( '[type="hidden"]' );
 
-				if ( 'conditions[pages][]' === field.name ) {
-					return;
-				}
 				if ( input.is( ':checkbox' ) ) {
 					checked[ field.name ] = checked[ field.name ] || input.val() === field.value;
 				} else {
@@ -372,7 +493,7 @@
 		}
 
 		form.on( 'submit', function () {
-			var draft = { fields: fields(), pages: pageList() };
+			var draft = { fields: fields(), names: itemNames() };
 
 			submitting = true;
 			storage( function ( store ) {

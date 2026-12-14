@@ -43,6 +43,71 @@ final class Rules {
 	const VISITOR = array( 'login', 'user', 'role' );
 
 	/**
+	 * The rule types the editor offers, in its order: label, operators, how the value is entered, and whether the
+	 * answer differs between visitors (which a page cache ignores).
+	 *
+	 * @return array<string,array<string,mixed>>
+	 */
+	public static function types(): array {
+		return array(
+			'where' => array(
+				'label'   => __( 'Where', 'hooksmith' ),
+				'ops'     => self::OPS['where'],
+				'input'   => 'select',
+				'choices' => array(
+					'front' => __( 'Front end', 'hooksmith' ),
+					'admin' => __( 'Admin', 'hooksmith' ),
+				),
+			),
+			'login' => array(
+				'label'   => __( 'Login status', 'hooksmith' ),
+				'ops'     => self::OPS['login'],
+				'input'   => 'select',
+				'choices' => array(
+					'in'  => __( 'Logged in', 'hooksmith' ),
+					'out' => __( 'Logged out', 'hooksmith' ),
+				),
+				'varies'  => true,
+			),
+			'page'  => array(
+				'label'       => __( 'Page', 'hooksmith' ),
+				'ops'         => self::OPS['page'],
+				'input'       => 'search',
+				'source'      => 'post',
+				'placeholder' => __( 'Search pages…', 'hooksmith' ),
+			),
+			'url'   => array(
+				'label' => __( 'URL', 'hooksmith' ),
+				'ops'   => self::OPS['url'],
+				'input' => 'urls',
+			),
+		);
+	}
+
+	/**
+	 * Names of a list rule's chosen values, in their order.
+	 *
+	 * @param array<string,mixed> $rule Stored rule.
+	 * @return array<int,string>
+	 */
+	public static function labels( array $rule ): array {
+		$out = array();
+		foreach ( array_values( (array) ( $rule['v'] ?? array() ) ) as $item ) {
+			if ( isset( $item['missing'] ) ) {
+				/* translators: %s: what was not found, such as a post type and path. */
+				$out[] = sprintf( __( 'Page not found: %s', 'hooksmith' ), implode( ' ', (array) $item['missing'] ) );
+				continue;
+			}
+			$id    = (int) ( $item['id'] ?? 0 );
+			$post  = get_post( $id );
+			$out[] = $post && 'trash' !== $post->post_status
+				? ( '' === $post->post_title ? '#' . $id : $post->post_title )
+				: __( '(deleted page)', 'hooksmith' );
+		}
+		return $out;
+	}
+
+	/**
 	 * Position in COST.
 	 *
 	 * @param string $type Rule type.

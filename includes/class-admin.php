@@ -105,6 +105,7 @@ final class Admin {
 					'modes'   => $modes,
 					'presets' => Form::presets(),
 					'help'    => Form::help(),
+					'varies'  => array_keys( array_filter( Rules::types(), static fn( array $type ): bool => ! empty( $type['varies'] ) ) ),
 					'i18n'    => array(
 						'confirm'           => __( 'Are you sure? This cannot be undone.', 'hooksmith' ),
 						'confirmBulkDelete' => __( 'Delete the ticked snippets? This cannot be undone.', 'hooksmith' ),
@@ -112,7 +113,7 @@ final class Admin {
 						'restoreText'       => __( "A save didn't finish. Restore what you typed?", 'hooksmith' ),
 						'restore'           => __( 'Restore', 'hooksmith' ),
 						'dismiss'           => __( 'Dismiss', 'hooksmith' ),
-						'removePage'        => __( 'Remove', 'hooksmith' ),
+						'removeItem'        => __( 'Remove', 'hooksmith' ),
 					),
 				),
 				JSON_HEX_TAG

@@ -8,7 +8,12 @@
 .hksm-placement .description { margin-top: 2px; }
 #hksm-form .CodeMirror { height: 420px; border: 1px solid #8c8f94; }
 .hksm-error-line { background: #fcf0f1; }
-#hksm-page-list { margin: 0 0 8px; }
+.hksm-group { margin-bottom: 8px; padding: 0 12px; border: 1px solid #c3c4c7; border-radius: 4px; }
+.hksm-group:first-child .hksm-or { display: none; }
+.hksm-or { font-weight: 600; color: #50575e; }
+.hksm-rule { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; margin: 8px 0; }
+.hksm-rule-value { flex: 1 1 320px; }
+.hksm-items { margin: 0 0 4px; }
 .ui-autocomplete { position: absolute; z-index: 100100; max-height: 260px; overflow-y: auto; margin: 0; padding: 4px 0; background: #fff; border: 1px solid #8c8f94; }
 .ui-autocomplete li { margin: 0; }
 .ui-autocomplete .ui-menu-item-wrapper { padding: 4px 10px; cursor: pointer; }

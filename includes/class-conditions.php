@@ -81,6 +81,9 @@ final class Conditions {
 	 * @return array<string,mixed>|\WP_Error
 	 */
 	public static function normalize( array $raw, array $stored ) {
+		if ( ! empty( $raw['incomplete'] ) ) {
+			return self::bad( __( "The form arrived incomplete, so nothing was saved. Use fewer rules or raise PHP's max_input_vars.", 'hooksmith' ) );
+		}
 		$groups = $raw['groups'] ?? null;
 		if ( ! is_array( $groups ) || ! array_is_list( $groups ) ) {
 			return self::bad( __( 'Conditions must be a list of groups.', 'hooksmith' ) );
@@ -312,31 +315,6 @@ final class Conditions {
 			}
 		}
 		return array( 'groups' => $group ? array( $group ) : array() );
-	}
-
-	/**
-	 * The first group in the step 2 shape, for the editor until it shows groups.
-	 *
-	 * @param array<string,mixed> $c Conditions.
-	 * @return array<string,mixed>
-	 */
-	public static function to_legacy( array $c ): array {
-		$out  = array(
-			'where' => 'any',
-			'who'   => 'any',
-			'pages' => null,
-			'urls'  => null,
-		);
-		$keys = array(
-			'where' => 'where',
-			'login' => 'who',
-			'page'  => 'pages',
-			'url'   => 'urls',
-		);
-		foreach ( $c['groups'][0] ?? array() as $rule ) {
-			$out[ $keys[ $rule['r'] ] ] = $rule['v'];
-		}
-		return $out;
 	}
 
 	/**
