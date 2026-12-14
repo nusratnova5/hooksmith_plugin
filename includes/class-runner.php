@@ -85,7 +85,11 @@ final class Runner {
 	 */
 	public static function boot(): void {
 		register_shutdown_function( array( self::class, 'on_shutdown' ) );
-		if ( self::is_safe_mode() || self::is_own_request() ) {
+		if ( self::is_safe_mode() ) {
+			self::drop_key_from_address();
+			return;
+		}
+		if ( self::is_own_request() ) {
 			return;
 		}
 		self::run( Store::manifest() );
@@ -127,6 +131,43 @@ final class Runner {
 		}
 
 		return false;
+	}
+
+	/**
+	 * The address to send a browser to after it opened the secret link: the same one without the key, always on
+	 * this site. Null when the request isn't a GET that carries the key.
+	 *
+	 * @param array<string,mixed> $server REQUEST_METHOD and REQUEST_URI.
+	 * @param array<string,mixed> $get    Query args.
+	 * @param string              $key    The Safe Mode key.
+	 */
+	public static function safe_mode_redirect( array $server, array $get, string $key ): ?string {
+		$given = $get['hksm_safe_mode'] ?? null;
+		if ( 'GET' !== ( $server['REQUEST_METHOD'] ?? '' ) || '' === $key || ! is_string( $given ) || ! hash_equals( $key, $given ) ) {
+			return null;
+		}
+		$to = remove_query_arg( 'hksm_safe_mode', (string) ( $server['REQUEST_URI'] ?? '' ) );
+		// One leading slash: browsers read "//host" and "/\host" as another site, and skip tabs and line breaks.
+		return '/' . ltrim( (string) preg_replace( '/[\x00-\x20\x7f]/', '', $to ), '/\\' );
+	}
+
+	/**
+	 * Redirect so the key doesn't stay in the browser's history or in a login page's redirect_to. The cookie,
+	 * already set, keeps Safe Mode on.
+	 */
+	private static function drop_key_from_address(): void {
+		if ( headers_sent() || ( defined( 'WP_CLI' ) && WP_CLI ) || ! isset( $_GET['hksm_safe_mode'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- The key is the credential.
+			return;
+		}
+		// Plugins load before WordPress adds slashes, so these are as the browser sent them.
+		$to = self::safe_mode_redirect( $_SERVER, $_GET, (string) get_option( 'hksm_safe_mode_key', '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		if ( null === $to ) {
+			return;
+		}
+		header( 'Cache-Control: no-store' );
+		header( 'Referrer-Policy: no-referrer' );
+		header( 'Location: ' . $to, true, 302 );
+		exit;
 	}
 
 	/**
