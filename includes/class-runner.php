@@ -561,9 +561,23 @@ final class Runner {
 					if ( ! self::allowed( $id, $cond ) ) {
 						return '';
 					}
-					ob_start();
-					$result = self::call( $id, $snippet, $args, true );
-					$output = (string) ob_get_clean();
+					// Marked as running before the buffer opens, as a condition is: see can_buffer().
+					$previous      = self::$current;
+					self::$current = array(
+						'id'        => $id,
+						'path'      => '',
+						'shortcode' => true,
+					);
+					try {
+						$buffer = self::can_buffer();
+						if ( $buffer ) {
+							ob_start();
+						}
+						$result = self::call( $id, $snippet, $args, true );
+						$output = $buffer ? (string) ob_get_clean() : '';
+					} finally {
+						self::$current = $previous;
+					}
 					return $output . self::shortcode_text( $id, $shortcode, $result );
 				}
 			);
@@ -736,11 +750,8 @@ final class Runner {
 			return false;
 		}
 		self::$asking[ $id ] = true;
-		// Inside an output buffer's handler, opening another buffer is a fatal error nothing can catch, and what is
-		// printed there is dropped anyway. WordPress flushes its buffers at shutdown, and filters the page in one.
-		$buffer = ! doing_filter( 'wp_template_enhancement_output_buffer' ) && ! did_action( 'shutdown' );
-		// Marked as running before the buffer opens: in a handler this can't detect, that call is a fatal error,
-		// and it must switch this snippet off instead of happening on every request.
+		$buffer = self::can_buffer();
+		// Marked as running before the buffer opens: see can_buffer().
 		$previous      = self::$current;
 		self::$current = array(
 			'id'        => $id,
@@ -769,6 +780,16 @@ final class Runner {
 			self::$current = $previous;
 			unset( self::$asking[ $id ] );
 		}
+	}
+
+	/**
+	 * Whether a buffer may be opened to catch what a snippet or condition prints. Inside an output buffer's
+	 * handler that is a fatal error nothing can catch, and what is printed there is dropped anyway. WordPress
+	 * flushes its buffers at shutdown, and filters the page in one. A handler this can't detect still ends in
+	 * that fatal, so the snippet is marked as running first: it is switched off instead of failing every request.
+	 */
+	private static function can_buffer(): bool {
+		return ! doing_filter( 'wp_template_enhancement_output_buffer' ) && ! did_action( 'shutdown' );
 	}
 
 	/**

@@ -932,7 +932,8 @@ final class Compiler {
 	 */
 	private static function invalidate( string $path ): void {
 		if ( function_exists( 'opcache_invalidate' ) ) {
-			opcache_invalidate( $path, true );
+			// Hosts that set opcache.restrict_api make this a warning on every save; there is nothing to do about it.
+			@opcache_invalidate( $path, true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 		}
 	}
 }
