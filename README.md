@@ -9,13 +9,44 @@ Code snippets for WordPress: PHP, CSS, JS and HTML snippets compiled to integrit
 - `includes/class-runner.php`: runs when the plugin file loads. Verifies each file's SHA-256 (restores tampered or missing files from the DB; a snippet whose code no longer compiles is switched off instead of retried on every request), attaches placements, and isolates errors. `\Error` and fatals disable a snippet (including a fatal in another file whose stack trace leads back to a snippet); `\Exception` is only recorded.
 - `includes/class-snippets.php`: validating, saving, duplicating and deleting snippets, and their history. `class-bulk.php`, `class-transfer.php` and `class-folders.php` do what their names say.
 - `includes/class-revisions.php`: the `{prefix}hksm_revisions` table. `Snippets::save()` keeps the newest 20 versions (code, type, placements, author, time) of each snippet; the History box under the editor reads them. Never read on the front end.
-- `includes/class-conditions.php`: a snippet's conditions (Where, Who, Specific pages, Specific URLs). Saved as a JSON column and checked on save (`Snippets::save()`); copied in compact form into the manifest only for snippets that have them, and checked in memory inside each hook, shortcode and CSS/JS group callback. A check that fails for any reason doesn't match: the snippet doesn't run and gets one warning. Export carries pages by post type and path, never by id.
+- `includes/class-conditions.php`, `class-rules.php`: a snippet's conditions. Conditions handles the groups, Rules one kind of rule at a time. Saved as a JSON column and checked on save (`Snippets::save()`); copied in compact form into the manifest only for snippets that have them, and checked in memory inside each hook, shortcode and CSS/JS group callback. A check that fails for any reason doesn't match. `class-conditions-box.php` is the editor box. See Conditions below.
+- `includes/class-condition-code.php`: custom PHP rules, each compiled to `uploads/hooksmith/c{id}-{hash12}.php` and checked by hash before it runs.
 - `includes/class-admin.php`: the menu, assets and notices, and which screen to show.
 - `includes/class-actions.php`: everything that changes data. Every action checks the capability and a nonce, then redirects (Post/Redirect/Get).
 - `includes/class-list-table.php`, `class-form.php`, `class-screens.php`: the list, the add/edit form, and the Folders and Import screens.
-- `assets/js/admin.js`, `assets/css/admin.css`: jQuery for the code editor, placement rows, page search, confirmations, the unsaved-changes warning and the draft copy.
+- `assets/js/admin.js`, `assets/css/admin.css`: jQuery for the code editor, placement rows, page, term and user search, condition groups, confirmations, the unsaved-changes warning and the draft copy.
 
 Front-end requests run no database queries: the manifest is autoloaded and files are opcache-cached.
+
+## Conditions
+
+A snippet's conditions are a list of groups. It runs when **any** group matches, and a group matches when **all** its rules do. Without groups it runs wherever its placements run. Limits: 10 groups, 10 rules in a group, 100 items in a list, 50 URL rules of 200 characters.
+
+| Rule | Operators | Matches |
+|---|---|---|
+| Where | is, is not | Front end or admin. AJAX counts as both |
+| Login status | is | Logged in or logged out |
+| User, User role | is, is not | The chosen users or roles |
+| Page, Page parent | is, is not | The viewed page, or its direct parent |
+| Post type | is, is not | The viewed post's type |
+| Taxonomy term | is, is not | The viewed post has one of the terms (not their child terms) |
+| URL | is, is not | The request path; `*` matches anything |
+| Device | is | Mobile (which includes tablets, as `wp_is_mobile()` does) or desktop |
+| Time | is, is not | From a time up to, not including, another, in the site's timezone. May cross midnight |
+| Day of week | is, is not | In the site's timezone |
+| PHP code | is | The code returns something truthy |
+
+**A rule that can't be checked fails, with "is" and with "is not".** That covers: visitor rules before WordPress knows the visitor; content rules in the admin, AJAX, REST, cron, WP-CLI or before `wp`; a value an import didn't find on this site; a taxonomy whose plugin is off; damaged stored conditions.
+
+On the front end an archive, search or 404 page views no post. There a content rule's "is" fails and "is not" passes, so "everywhere except the Contact page" includes archives.
+
+**PHP rules** are function bodies: `return current_user_can( 'edit_posts' );`. They run each time the snippet would run, after the group's cheaper rules passed. What they print is thrown away. They can't declare functions or classes, at most 5 per snippet and 10 KB each. An error is recorded against the snippet ("In a PHP condition: ...") and a fatal or `Error` switches it off. They never run in Safe Mode. Imported snippets arrive off and are marked when they contain PHP rules.
+
+**Conditions are not a security check.** A snippet that handles AJAX actions, forms or other sensitive requests must still check capabilities and nonces itself.
+
+**Page caches** keep one copy of a page for everyone. Output that depends on the visitor, device, time, day or PHP can be shown to the wrong people; the editor warns but can't detect a cache.
+
+**No downgrade.** Conditions are stored as groups from this version on. An older Hooksmith runs none of the snippets that have them.
 
 ## CSS and JS as files
 
@@ -109,8 +140,7 @@ If you've lost the link, the key is the `hksm_safe_mode_key` option. Use the con
 
 ## Known limits (v1)
 
-- Conditions are execution filters, not security boundaries. Front end only and Admin only both match requests through `admin-ajax.php`, and Logged in only says that some user is logged in. A snippet that handles AJAX actions, forms or other sensitive requests must still check capabilities and nonces itself.
-- Logged in / Logged out output can be cached by a full-page cache and shown to the wrong visitors; the editor warns about this but can't detect a cache. Snippets whose own code varies by visitor have the same risk.
+- Conditions are execution filters, not security boundaries (see Conditions).
 - Under WP-CLI, Where conditions match neither front end nor admin. This is not covered by an automated test (the test runner can't define `WP_CLI` in a separate process).
 - PHP snippets run inside a closure. `namespace`, `use` imports and `declare` are rejected on save.
 - Top-level named functions, classes, interfaces, traits and enums in a PHP snippet are declared once per request, even when the snippet runs on a hook that fires many times. A name that clashes with other code is still a fatal on the first run, and isolation disables the snippet. Declarations inside braces (for example `if ( ... ) { function x() {} }`) are left as written. The variable `$hksm_declared` is reserved for this.
