@@ -108,6 +108,9 @@ final class Transfer {
 					if ( null !== $conditions ) {
 						$out['conditions'] = $conditions;
 					}
+					if ( 'file' === ( $row['output'] ?? '' ) ) {
+						$out['output'] = 'file';
+					}
 					return $out;
 				},
 				$rows

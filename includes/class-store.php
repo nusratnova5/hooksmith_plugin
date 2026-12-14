@@ -18,12 +18,12 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 final class Store {
 
-	const DB_VERSION = '4';
+	const DB_VERSION = '5';
 
 	/**
 	 * Columns of a snippet without its code, for lists and search.
 	 */
-	private const LIST_COLUMNS = 'id, title, description, type, placements, enabled, file_hash, error_message, error_line, error_at, created_at, updated_at, folder_id, tags, conditions';
+	private const LIST_COLUMNS = 'id, title, description, type, placements, enabled, file_hash, error_message, error_line, error_at, created_at, updated_at, folder_id, tags, conditions, output';
 
 	/**
 	 * Columns insert() and update() accept, with their wpdb formats.
@@ -44,6 +44,7 @@ final class Store {
 		'folder_id'     => '%d',
 		'tags'          => '%s',
 		'conditions'    => '%s',
+		'output'        => '%s',
 	);
 
 	/**
@@ -82,6 +83,7 @@ final class Store {
   folder_id bigint(20) unsigned NOT NULL DEFAULT 0,
   tags text NOT NULL,
   conditions longtext NOT NULL,
+  output varchar(10) NOT NULL DEFAULT 'inline',
   PRIMARY KEY  (id),
   KEY enabled (enabled),
   KEY folder_id (folder_id)
@@ -113,6 +115,7 @@ final class Store {
 				'folder_id'     => 0,
 				'tags'          => array(),
 				'conditions'    => Conditions::DEFAULTS,
+				'output'        => 'inline',
 			),
 			$data
 		);
@@ -450,7 +453,7 @@ final class Store {
 		global $wpdb;
 		$rows = $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT id, type, placements, file_hash, error_message, error_line, conditions FROM %i WHERE enabled = %d AND file_hash <> ''",
+				"SELECT id, type, placements, file_hash, error_message, error_line, conditions, output FROM %i WHERE enabled = %d AND file_hash <> ''",
 				self::table(),
 				1
 			),
@@ -474,6 +477,9 @@ final class Store {
 			$cond = Conditions::for_manifest( Conditions::from_db( (string) $row['conditions'] ) );
 			if ( null !== $cond ) {
 				$entry['cond'] = $cond;
+			}
+			if ( 'file' === $row['output'] ) {
+				$entry['file'] = true;
 			}
 			$list[] = $entry;
 		}

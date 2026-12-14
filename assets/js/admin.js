@@ -141,8 +141,14 @@
 			return row;
 		}
 
+		function showOutput() {
+			$( '.hksm-output-field' ).prop( 'hidden', -1 === [ 'css', 'js' ].indexOf( $( '#hksm-type' ).val() ) );
+		}
+
 		$( '#hksm-type' ).on( 'change', function () {
 			var type = $( this ).val();
+
+			showOutput();
 
 			placementRows().each( function () {
 				fillPresets( $( this ) );
@@ -309,6 +315,7 @@
 			}
 			refreshPlacements();
 			refreshConditions();
+			showOutput();
 		}
 
 		function offerDraft() {

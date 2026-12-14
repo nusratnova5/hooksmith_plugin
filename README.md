@@ -17,6 +17,25 @@ Code snippets for WordPress: PHP, CSS, JS and HTML snippets compiled to integrit
 
 Front-end requests run no database queries: the manifest is autoloaded and files are opcache-cached.
 
+## CSS and JS as files
+
+A CSS or JS snippet can load as a linked file (Output: File) instead of printing inline. The files are in `uploads/hooksmith-assets/`, named `<snippet id>-<content hash>.css|js`, so each version has its own URL. The newest 5 versions per snippet are kept. The files are public whatever the snippet's conditions say. If a file can't be written, the code prints inline.
+
+Hooksmith writes no PHP there, and its `.htaccess` blocks every other file on Apache and LiteSpeed. nginx and Caddy ignore `.htaccess`, so block PHP there in the server configuration. nginx, above the PHP `location`:
+
+```nginx
+location ~* /hooksmith-assets/.*\.(php|phtml|phar) {
+    deny all;
+}
+```
+
+Caddy, inside the site block:
+
+```caddy
+@hooksmith_php path_regexp /hooksmith-assets/.*\.(php|phtml|phar)
+respond @hooksmith_php 403
+```
+
 ## Screens
 
 | Screen (`admin.php?page=`) | What it does |

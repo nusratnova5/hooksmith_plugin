@@ -244,6 +244,7 @@ final class Snippets {
 				'folder_id'   => Folders::exists( (int) $source['folder_id'] ) ? (int) $source['folder_id'] : 0,
 				'tags'        => $source['tags'],
 				'conditions'  => $source['conditions'],
+				'output'      => $source['output'],
 				'enabled'     => false,
 			),
 			true,
@@ -264,6 +265,7 @@ final class Snippets {
 		}
 		Store::delete( $row['id'] );
 		Compiler::remove( $row['id'], (string) $row['file_hash'] );
+		Assets::remove( $row['id'] );
 		Store::rebuild_manifest();
 		return true;
 	}
@@ -339,6 +341,7 @@ final class Snippets {
 			'folder_id'   => (int) $row['folder_id'],
 			'tags'        => array_values( (array) $row['tags'] ),
 			'conditions'  => $row['conditions'],
+			'output'      => (string) $row['output'],
 			'review'      => self::review( $row ),
 		);
 		if ( $with_code ) {
@@ -383,7 +386,7 @@ final class Snippets {
 	 * @return array<string,mixed>|\WP_Error Saved row.
 	 */
 	public static function save( ?array $existing, array $params, bool $rebuild = true, ?array $stored_conditions = null ) {
-		$fields = array( 'title', 'description', 'type', 'code', 'placements', 'enabled', 'folder_id', 'tags', 'conditions' );
+		$fields = array( 'title', 'description', 'type', 'code', 'placements', 'enabled', 'folder_id', 'tags', 'conditions', 'output' );
 		$base   = $existing ? array_intersect_key( $existing, array_flip( $fields ) ) : array(
 			'title'       => '',
 			'description' => '',
@@ -394,6 +397,7 @@ final class Snippets {
 			'folder_id'   => 0,
 			'tags'        => array(),
 			'conditions'  => Conditions::DEFAULTS,
+			'output'      => 'inline',
 		);
 		$data   = array_merge( $base, array_intersect_key( $params, array_flip( $fields ) ) );
 
@@ -412,6 +416,13 @@ final class Snippets {
 			return $tags;
 		}
 		$data['tags'] = $tags;
+
+		if ( ! in_array( $data['output'], array( 'inline', 'file' ), true ) ) {
+			return self::bad_param( __( 'Choose Inline or File output.', 'hooksmith' ) );
+		}
+		if ( 'css' !== $data['type'] && 'js' !== $data['type'] ) {
+			$data['output'] = 'inline';
+		}
 
 		$notices = array();
 		if ( ! $existing || array_key_exists( 'code', $params ) ) {
@@ -542,6 +553,10 @@ final class Snippets {
 				$data['error_at']      = null;
 			}
 			Store::update( $id, $data );
+		}
+		// Going back to an earlier version makes its file the newest again, so pruning keeps it.
+		if ( 'file' === $data['output'] ) {
+			Assets::touch( $id, $data['type'], $data['code'] );
 		}
 
 		if ( $rebuild ) {
@@ -729,6 +744,10 @@ final class Snippets {
 			),
 			'clear_error' => array( 'type' => 'boolean' ),
 			'conditions'  => array( 'type' => 'object' ),
+			'output'      => array(
+				'type' => 'string',
+				'enum' => array( 'inline', 'file' ),
+			),
 		);
 	}
 
@@ -789,7 +808,7 @@ final class Snippets {
 		if ( ! is_array( $item ) || ( $item && wp_is_numeric_array( $item ) ) ) {
 			return new \WP_Error( 'hksm_bad_item', __( 'This entry is not a snippet.', 'hooksmith' ), array( 'status' => 400 ) );
 		}
-		$fields     = array( 'title', 'description', 'type', 'code', 'placements', 'tags', 'conditions' );
+		$fields     = array( 'title', 'description', 'type', 'code', 'placements', 'tags', 'conditions', 'output' );
 		$properties = array();
 		foreach ( array_intersect_key( self::args(), array_flip( $fields ) ) as $key => $arg ) {
 			$properties[ $key ] = $arg;

@@ -13,6 +13,7 @@ if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 
 require_once __DIR__ . '/includes/class-store.php';
 require_once __DIR__ . '/includes/class-compiler.php';
+require_once __DIR__ . '/includes/class-assets.php';
 require_once __DIR__ . '/includes/class-revisions.php';
 
 $hksm_uninstall_site = static function () {
@@ -29,22 +30,23 @@ $hksm_uninstall_site = static function () {
 		delete_option( $option );
 	}
 
-	$dir = Compiler::dir();
-	if ( ! is_dir( $dir ) ) {
-		return;
-	}
-	$items = new \RecursiveIteratorIterator(
-		new \RecursiveDirectoryIterator( $dir, \FilesystemIterator::SKIP_DOTS ),
-		\RecursiveIteratorIterator::CHILD_FIRST
-	);
-	foreach ( $items as $item ) {
-		if ( $item->isDir() ) {
-			rmdir( $item->getPathname() ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Same plain file functions as the compiler.
-		} else {
-			wp_delete_file( $item->getPathname() );
+	foreach ( array( Compiler::dir(), Assets::dir() ) as $dir ) {
+		if ( ! is_dir( $dir ) ) {
+			continue;
 		}
+		$items = new \RecursiveIteratorIterator(
+			new \RecursiveDirectoryIterator( $dir, \FilesystemIterator::SKIP_DOTS ),
+			\RecursiveIteratorIterator::CHILD_FIRST
+		);
+		foreach ( $items as $item ) {
+			if ( $item->isDir() ) {
+				rmdir( $item->getPathname() ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Same plain file functions as the compiler.
+			} else {
+				wp_delete_file( $item->getPathname() );
+			}
+		}
+		rmdir( $dir ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir
 	}
-	rmdir( $dir ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir
 };
 
 if ( is_multisite() ) {

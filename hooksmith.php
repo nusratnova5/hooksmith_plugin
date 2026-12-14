@@ -34,6 +34,7 @@ function capability(): string {
 require_once HKSM_DIR . 'includes/class-store.php';
 require_once HKSM_DIR . 'includes/class-folders.php';
 require_once HKSM_DIR . 'includes/class-compiler.php';
+require_once HKSM_DIR . 'includes/class-assets.php';
 require_once HKSM_DIR . 'includes/class-runner.php';
 require_once HKSM_DIR . 'includes/class-snippets.php';
 require_once HKSM_DIR . 'includes/class-actions.php';

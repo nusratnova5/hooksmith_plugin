@@ -187,7 +187,7 @@ final class Runner {
 				} elseif ( 'html' === $type && is_string( $payload ) ) {
 					self::attach_html( $id, $payload, $hook, $priority, (string) ( $placement['shortcode'] ?? '' ), $cond );
 				} elseif ( ( 'css' === $type || 'js' === $type ) && is_string( $payload ) && '@' !== substr( $hook, 0, 1 ) ) {
-					$groups[ $type ][ $hook ][ $priority ][] = array( $id, $payload, $cond );
+					$groups[ $type ][ $hook ][ $priority ][] = array( $id, $payload, $cond, ! empty( $entry['file'] ) );
 				}
 			}
 		}
@@ -607,24 +607,57 @@ final class Runner {
 	}
 
 	/**
-	 * Print one CSS or JS group.
+	 * Print one CSS or JS group. Neighbouring inline snippets share a tag; a file snippet gets its own link, so
+	 * the run order is kept.
 	 *
 	 * @param string             $type     css|js.
 	 * @param string             $hook     Hook name.
 	 * @param int                $priority Priority.
-	 * @param array<int,array{0:int,1:string,2:?array<string,mixed>}> $items Snippet id, code and conditions, in run order.
+	 * @param array<int,array{0:int,1:string,2:?array<string,mixed>,3:bool}> $items Snippet id, code, conditions and whether it loads as a file, in run order.
 	 */
 	private static function print_group( string $type, string $hook, int $priority, array $items ): void {
 		$codes = array();
-		foreach ( $items as $item ) {
-			if ( self::allowed( $item[0], $item[2] ) ) {
-				$codes[] = $item[1];
+		$tags  = 0;
+		foreach ( $items as list( $id, $code, $cond, $file ) ) {
+			if ( ! self::allowed( $id, $cond ) ) {
+				continue;
+			}
+			$url = $file ? Assets::url( $id, $type, $code ) : null;
+			if ( null === $url ) {
+				$codes[] = $code; // Inline, also when the file can't be written.
+				continue;
+			}
+			self::print_inline( $type, "{$type}-{$hook}-{$priority}", $codes, $tags );
+			$codes = array();
+			$attr  = sanitize_html_class( "hooksmith-{$type}-{$id}-{$hook}-{$priority}" );
+			if ( 'css' === $type ) {
+				echo '<link rel="stylesheet" id="' . esc_attr( $attr ) . '" href="' . esc_url( $url ) . '" />' . "\n"; // phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedStylesheet -- Printed at the snippet's own hook, in run order.
+			} else {
+				wp_print_script_tag(
+					array(
+						'src' => $url,
+						'id'  => $attr,
+					)
+				);
 			}
 		}
+		self::print_inline( $type, "{$type}-{$hook}-{$priority}", $codes, $tags );
+	}
+
+	/**
+	 * Print a run of inline CSS or JS as one tag. Nothing for an empty run: no empty tag.
+	 *
+	 * @param string   $type  css|js.
+	 * @param string   $name  Group name for the tag id.
+	 * @param string[] $codes Code of each snippet.
+	 * @param int      $tags  Inline tags printed for this group so far; later ones get a numbered id.
+	 */
+	private static function print_inline( string $type, string $name, array $codes, int &$tags ): void {
 		if ( ! $codes ) {
-			return; // Every snippet's conditions are unmet: no empty tag.
+			return;
 		}
-		$id   = sanitize_html_class( "hooksmith-{$type}-{$hook}-{$priority}" );
+		++$tags;
+		$id   = sanitize_html_class( "hooksmith-{$name}" . ( $tags > 1 ? "-{$tags}" : '' ) );
 		$code = implode( "\n", $codes );
 
 		if ( 'css' === $type ) {

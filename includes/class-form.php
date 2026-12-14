@@ -23,7 +23,7 @@ final class Form {
 	 * @return array<string,mixed>
 	 */
 	public static function input( array $post ): array {
-		$input = array_intersect_key( $post, array_flip( array( 'title', 'type', 'enabled', 'folder_id' ) ) );
+		$input = array_intersect_key( $post, array_flip( array( 'title', 'type', 'enabled', 'folder_id', 'output' ) ) );
 
 		// Browsers send textarea line ends as CRLF. The text is otherwise kept exactly as typed.
 		foreach ( array( 'code', 'description' ) as $key ) {
@@ -151,6 +151,7 @@ final class Form {
 				'folder_id'   => 0,
 				'tags'        => array(),
 				'conditions'  => Conditions::DEFAULTS,
+				'output'      => 'inline',
 			),
 			(array) $row,
 			$restore ? array_intersect_key( $restore, array_flip( array( 'code', 'type', 'placements' ) ) ) : array(),
@@ -189,6 +190,16 @@ final class Form {
 			echo '<option value="' . esc_attr( $choice ) . '"' . selected( $choice, $type, false ) . '>' . esc_html( strtoupper( $choice ) ) . '</option>';
 		}
 		echo '</select></p>';
+
+		// Only CSS and JS can load as a file; the script shows the field when the type changes.
+		echo '<p class="hksm-output-field"' . ( 'css' === $type || 'js' === $type ? '' : ' hidden' ) . '><label for="hksm-output">' . esc_html__( 'Output', 'hooksmith' ) . '</label> <select name="output" id="hksm-output">';
+		foreach ( array(
+			'inline' => __( 'Inline', 'hooksmith' ),
+			'file'   => __( 'File', 'hooksmith' ),
+		) as $choice => $label ) {
+			echo '<option value="' . esc_attr( $choice ) . '"' . selected( $choice, (string) $values['output'], false ) . '>' . esc_html( $label ) . '</option>';
+		}
+		echo '</select><span class="description" style="display:block">' . esc_html__( 'The file is public: anyone with its address can read it, even if conditions limit where it loads. Relative url() paths in CSS resolve from the file, not the page.', 'hooksmith' ) . '</span></p>';
 
 		// The parser drops one newline right after <textarea>, so one is always added before the value.
 		echo '<textarea name="code" id="hksm-code" class="widefat code" rows="20" spellcheck="false" aria-label="' . esc_attr__( 'Code', 'hooksmith' ) . '">' . "\n" . esc_textarea( (string) $values['code'] ) . '</textarea>';
