@@ -28,6 +28,11 @@ final class Rules {
 		'post_type' => array( 'is', 'not' ),
 		'parent'    => array( 'is', 'not' ),
 		'term'      => array( 'is', 'not' ),
+		'user'      => array( 'is', 'not' ),
+		'role'      => array( 'is', 'not' ),
+		'device'    => array( 'is' ),
+		'time'      => array( 'is', 'not' ),
+		'day'       => array( 'is', 'not' ),
 	);
 
 	/**
@@ -44,6 +49,27 @@ final class Rules {
 	 * Rules that need WordPress to have identified the visitor.
 	 */
 	const VISITOR = array( 'login', 'user', 'role' );
+
+	/**
+	 * A time of day as typed and stored.
+	 */
+	const CLOCK = '/^([01]\d|2[0-3]):[0-5]\d$/';
+
+	/**
+	 * The moment time and day rules read; null means now. Tests set it.
+	 *
+	 * @var int|null
+	 */
+	private static $now = null;
+
+	/**
+	 * Fix the moment time and day rules read.
+	 *
+	 * @param int|null $timestamp Unix time, or null for now.
+	 */
+	public static function set_time( ?int $timestamp ): void {
+		self::$now = $timestamp;
+	}
 
 	/**
 	 * The rule types the editor offers, in its order: label, operators, how the value is entered, and whether the
@@ -104,6 +130,45 @@ final class Rules {
 				'source'      => 'term',
 				'placeholder' => __( 'Search terms…', 'hooksmith' ),
 			),
+			'user'      => array(
+				'label'       => __( 'User', 'hooksmith' ),
+				'ops'         => self::OPS['user'],
+				'input'       => 'search',
+				'source'      => 'user',
+				'placeholder' => __( 'Search users…', 'hooksmith' ),
+				'varies'      => true,
+			),
+			'role'      => array(
+				'label'   => __( 'User role', 'hooksmith' ),
+				'ops'     => self::OPS['role'],
+				'input'   => 'checks',
+				'choices' => array_map( 'translate_user_role', wp_roles()->get_names() ),
+				'varies'  => true,
+			),
+			'device'    => array(
+				'label'   => __( 'Device', 'hooksmith' ),
+				'ops'     => self::OPS['device'],
+				'input'   => 'select',
+				'choices' => array(
+					'mobile'  => __( 'Mobile (and tablets)', 'hooksmith' ),
+					'desktop' => __( 'Desktop', 'hooksmith' ),
+				),
+				'varies'  => true,
+			),
+			'time'      => array(
+				'label'  => __( 'Time', 'hooksmith' ),
+				'ops'    => self::OPS['time'],
+				'input'  => 'time',
+				'varies' => true,
+			),
+			'day'       => array(
+				'label'   => __( 'Day of week', 'hooksmith' ),
+				'ops'     => self::OPS['day'],
+				'input'   => 'checks',
+				'choices' => array_map( array( $GLOBALS['wp_locale'], 'get_weekday' ), range( 0, 6 ) ),
+				'numeric' => true,
+				'varies'  => true,
+			),
 		);
 	}
 
@@ -142,8 +207,11 @@ final class Rules {
 			} elseif ( 'term' === $type ) {
 				$term  = get_term( (int) ( $item['id'] ?? 0 ), (string) ( $item['tax'] ?? '' ) );
 				$out[] = $term instanceof \WP_Term ? $term->name : __( '(deleted term)', 'hooksmith' );
-			} elseif ( is_string( $item ) ) {
-				$out[] = $item;
+			} elseif ( is_string( $item ) || is_int( $item ) ) {
+				$out[] = (string) $item;
+			} elseif ( 'user' === $type ) {
+				$user  = get_userdata( (int) ( $item['id'] ?? 0 ) );
+				$out[] = $user ? $user->user_login : __( '(deleted user)', 'hooksmith' );
 			} else {
 				$id    = (int) ( $item['id'] ?? 0 );
 				$post  = get_post( $id );
@@ -214,6 +282,41 @@ final class Rules {
 				break;
 			case 'term':
 				$value = self::normalize_terms( $value, $kept );
+				break;
+			case 'user':
+				$value = self::normalize_users( $value, $kept );
+				break;
+			case 'role':
+				$value = self::normalize_names(
+					$value,
+					$kept,
+					static fn( string $role ): bool => wp_roles()->is_role( $role ),
+					__( 'Choose at least one role, or remove the User role rule.', 'hooksmith' ),
+					/* translators: %s: role name. */
+					__( "Role %s doesn't exist.", 'hooksmith' )
+				);
+				break;
+			case 'device':
+				if ( 'mobile' !== $value && 'desktop' !== $value ) {
+					return Conditions::bad( __( 'Device must be Mobile or Desktop.', 'hooksmith' ) );
+				}
+				break;
+			case 'day':
+				if ( ! is_array( $value ) || ! $value || array_filter( $value, static fn( $day ): bool => ! is_int( $day ) || $day < 0 || $day > 6 ) ) {
+					return Conditions::bad( __( 'Choose at least one day, or remove the Day of week rule.', 'hooksmith' ) );
+				}
+				$value = array_values( array_unique( $value ) );
+				break;
+			case 'time':
+				$from = is_array( $value ) ? ( $value['from'] ?? null ) : null;
+				$to   = is_array( $value ) ? ( $value['to'] ?? null ) : null;
+				if ( ! is_string( $from ) || ! is_string( $to ) || ! preg_match( self::CLOCK, $from ) || ! preg_match( self::CLOCK, $to ) || $from === $to ) {
+					return Conditions::bad( __( 'A Time rule needs two different times, such as 09:00 and 17:00.', 'hooksmith' ) );
+				}
+				$value = array(
+					'from' => $from,
+					'to'   => $to,
+				);
 				break;
 		}
 		if ( is_wp_error( $value ) ) {
@@ -364,6 +467,36 @@ final class Rules {
 	}
 
 	/**
+	 * Check a submitted user list.
+	 *
+	 * @param mixed            $users Submitted list.
+	 * @param array<int,mixed> $kept  Stored entries.
+	 * @return array<int,array<string,mixed>>|\WP_Error
+	 */
+	private static function normalize_users( $users, array $kept ) {
+		$shape  = __( 'A User rule needs a list of users.', 'hooksmith' );
+		$stored = array_column( $kept, 'id' );
+		return self::normalize_list(
+			$users,
+			$shape,
+			__( 'Choose at least one user, or remove the User rule.', 'hooksmith' ),
+			static function ( $user ) use ( $stored, $shape ) {
+				if ( is_array( $user ) && is_int( $user['id'] ?? null ) && $user['id'] > 0 ) {
+					if ( in_array( $user['id'], $stored, true ) || get_userdata( $user['id'] ) ) {
+						return array( 'id' => $user['id'] );
+					}
+					/* translators: %d: user id. */
+					return Conditions::bad( sprintf( __( "User %d doesn't exist.", 'hooksmith' ), $user['id'] ) );
+				}
+				if ( is_array( $user ) && is_string( $user['missing']['login'] ?? null ) ) {
+					return array( 'missing' => array( 'login' => $user['missing']['login'] ) );
+				}
+				return Conditions::bad( $shape );
+			}
+		);
+	}
+
+	/**
 	 * A list of at most MAX_PAGES entries, each checked, duplicates merged.
 	 *
 	 * @param mixed    $items Submitted list.
@@ -438,13 +571,16 @@ final class Rules {
 	 */
 	public static function export( array $rule ): array {
 		$type = $rule['r'] ?? '';
-		if ( 'page' !== $type && 'parent' !== $type && 'term' !== $type ) {
+		if ( 'page' !== $type && 'parent' !== $type && 'term' !== $type && 'user' !== $type ) {
 			return $rule;
 		}
 		$out = array();
 		foreach ( (array) $rule['v'] as $item ) {
 			if ( isset( $item['missing'] ) ) {
 				$out[] = array_map( 'strval', $item['missing'] );
+			} elseif ( 'user' === $type ) {
+				$user  = get_userdata( (int) $item['id'] );
+				$out[] = array( 'login' => $user ? $user->user_login : '' );
 			} elseif ( 'term' === $type ) {
 				$term  = get_term( (int) $item['id'], (string) $item['tax'] );
 				$out[] = array(
@@ -477,13 +613,19 @@ final class Rules {
 	 */
 	public static function import( array $rule ): array {
 		$type = $rule['r'] ?? '';
-		if ( ! is_array( $rule['v'] ?? null ) || ! in_array( $type, array( 'page', 'parent', 'term', 'post_type' ), true ) ) {
+		if ( ! is_array( $rule['v'] ?? null ) || ! in_array( $type, array( 'page', 'parent', 'term', 'post_type', 'user', 'role' ), true ) ) {
 			return $rule;
 		}
 		$rule['v'] = array_map(
 			static function ( $item ) use ( $type ) {
 				if ( 'post_type' === $type ) {
 					return is_string( $item ) && ! is_post_type_viewable( $item ) ? array( 'missing' => array( 'name' => $item ) ) : $item;
+				}
+				if ( 'role' === $type ) {
+					return is_string( $item ) && ! wp_roles()->is_role( $item ) ? array( 'missing' => array( 'name' => $item ) ) : $item;
+				}
+				if ( 'user' === $type ) {
+					return self::import_user( $item );
 				}
 				return 'term' === $type ? self::import_term( $item ) : self::import_page( $item );
 			},
@@ -514,6 +656,20 @@ final class Rules {
 					'path' => $path,
 				),
 			);
+	}
+
+	/**
+	 * A user from a file.
+	 *
+	 * @param mixed $user { login }.
+	 * @return mixed
+	 */
+	private static function import_user( $user ) {
+		if ( ! is_array( $user ) || ! is_string( $user['login'] ?? null ) ) {
+			return false;
+		}
+		$found = '' !== $user['login'] ? get_user_by( 'login', $user['login'] ) : false;
+		return $found ? array( 'id' => $found->ID ) : array( 'missing' => array( 'login' => $user['login'] ) );
 	}
 
 	/**
@@ -592,6 +748,23 @@ final class Rules {
 					return null;
 				}
 				return null === $post ? false : self::has_term( $post, (array) $value );
+			case 'user':
+				return did_action( 'set_current_user' ) ? in_array( wp_get_current_user()->ID, (array) $value, true ) : null;
+			case 'role':
+				return did_action( 'set_current_user' ) ? (bool) array_intersect( (array) wp_get_current_user()->roles, (array) $value ) : null;
+			case 'device':
+				return 'mobile' === $value || 'desktop' === $value ? wp_is_mobile() === ( 'mobile' === $value ) : null;
+			case 'day':
+				return in_array( (int) wp_date( 'w', self::$now ), (array) $value, true );
+			case 'time':
+				if ( ! isset( $value['from'], $value['to'] ) ) {
+					return null;
+				}
+				$clock = (string) wp_date( 'H:i', self::$now );
+				// "HH:MM" strings order as times do. A range that ends before it starts crosses midnight.
+				return $value['from'] < $value['to']
+					? $clock >= $value['from'] && $clock < $value['to']
+					: $clock >= $value['from'] || $clock < $value['to'];
 		}
 		return null;
 	}

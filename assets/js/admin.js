@@ -247,7 +247,9 @@
 		}
 
 		function searchPath( source, term ) {
-			return '/wp/v2/search?type=' + source + '&per_page=20&search=' + encodeURIComponent( term );
+			var path = 'user' === source ? '/wp/v2/users?context=edit' : '/wp/v2/search?type=' + source;
+
+			return path + '&per_page=20&search=' + encodeURIComponent( term );
 		}
 
 		// Titles arrive with HTML entities.
@@ -259,7 +261,9 @@
 			// A term search names each term's taxonomy as its type.
 			var value = 'term' === source ? { id: row.id, tax: row.type } : { id: row.id };
 
-			return { label: plainText( row.title ) || '#' + row.id, value: value };
+			var title = 'user' === source ? row.username : plainText( row.title );
+
+			return { label: title || '#' + row.id, value: value };
 		}
 
 		// The hidden field carries the whole list as one value, so long lists stay within PHP's input limit.

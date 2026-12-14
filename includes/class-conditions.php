@@ -163,7 +163,7 @@ final class Conditions {
 				return self::clash(
 					sprintf(
 						/* translators: %s: placement name. */
-						__( "Logged in / Logged out can't be used with %s: WordPress hasn't identified the visitor yet. Use Init or a later placement.", 'hooksmith' ),
+						__( "Login status, User and User role rules can't be used with %s: WordPress hasn't identified the visitor yet. Use Init or a later placement.", 'hooksmith' ),
 						self::placement_label( $hook )
 					)
 				);

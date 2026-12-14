@@ -138,6 +138,15 @@ final class Conditions_Box {
 				}
 				break;
 
+			case 'time':
+				foreach ( array(
+					'from' => __( 'From', 'hooksmith' ),
+					'to'   => __( 'To', 'hooksmith' ),
+				) as $key => $label ) {
+					echo '<label>' . esc_html( $label ) . ' <input type="time" name="' . esc_attr( $name ) . '[' . esc_attr( $key ) . ']" value="' . esc_attr( (string) ( $value[ $key ] ?? '' ) ) . '"></label> ';
+				}
+				break;
+
 			case 'urls':
 				// The parser drops one newline right after <textarea>, so one is always added before the value.
 				echo '<textarea name="' . esc_attr( $name ) . '" class="widefat code" rows="3" aria-label="' . esc_attr__( 'URL rules, one per line', 'hooksmith' ) . '">' . "\n" . esc_textarea( implode( "\n", (array) $value ) ) . '</textarea>';
@@ -190,8 +199,15 @@ final class Conditions_Box {
 				$v    = $rule['v'] ?? '';
 				switch ( $types[ $type ]['input'] ?? '' ) {
 					case 'checks':
-						$v = array_map(
-							static fn( $item ) => str_starts_with( (string) $item, '{' ) ? json_decode( (string) $item, true ) : (string) $item,
+						$numeric = ! empty( $types[ $type ]['numeric'] );
+						$v       = array_map(
+							static function ( $item ) use ( $numeric ) {
+								$item = (string) $item;
+								if ( str_starts_with( $item, '{' ) ) {
+									return json_decode( $item, true );
+								}
+								return $numeric && ctype_digit( $item ) ? (int) $item : $item;
+							},
 							array_values( (array) ( $v ? $v : array() ) )
 						);
 						break;

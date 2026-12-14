@@ -22,3 +22,4 @@
 .hksm-columns > :first-child { flex: 0 1 320px; }
 .hksm-columns > :last-child { flex: 1 1 420px; }
 .hksm-columns form.hksm-inline { display: inline; }
+.hksm-check { display: inline-block; margin: 0 12px 4px 0; }
