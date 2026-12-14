@@ -363,13 +363,27 @@ final class Store {
 	}
 
 	/**
-	 * Short hash of a stored error, kept in the manifest so a repeated error needs no database read.
+	 * Identity of a stored error, kept in the manifest so a repeated one needs no database read. A snippet that
+	 * stays on can raise the same error with new text on every request, so the text is mostly left out: a warning
+	 * is its label and line, anything else its line (a PHP condition's line is at the start of its message). Only
+	 * an error without a line is told apart by its text. A warning's identity starts with "w".
 	 *
 	 * @param string $message Error message.
 	 * @param int    $line    Editor line.
 	 */
 	public static function error_hash( string $message, int $line ): string {
-		return '' === $message ? '' : substr( hash( 'sha256', $message . "\n" . $line ), 0, 12 );
+		if ( '' === $message ) {
+			return '';
+		}
+		if ( preg_match( '/\A[^\n]{0,80}?\b(Warning|Notice|Deprecated): /', $message, $m ) ) {
+			return 'w' . substr( hash( 'sha256', $m[0] . "\n" . $line ), 0, 11 );
+		}
+		if ( $line ) {
+			$where = (string) $line;
+		} else {
+			$where = preg_match( '/\A[^\n]{0,80}?\d+\): /', $message, $m ) ? $m[0] : $message;
+		}
+		return substr( hash( 'sha256', "\n" . $where ), 0, 12 );
 	}
 
 	/**

@@ -339,7 +339,9 @@ final class Runner {
 			return;
 		}
 		self::$warned[ $id ] = true;
-		if ( self::seen( $id, $message, $line ) ) {
+		// A warning never replaces a stored error that isn't one: the two would take turns on every request.
+		$stored = self::$errs[ $id ] ?? '';
+		if ( ( '' !== $stored && 'w' !== $stored[0] ) || self::seen( $id, $message, $line ) ) {
 			return;
 		}
 		self::on_site( $id, static fn() => Store::record_error( $id, $message, $line, false ) );
@@ -962,6 +964,7 @@ final class Runner {
 			self::$disabled[ $id ] = true;
 		}
 		self::record( $id, $message, $line, $disable );
+		self::$errs[ $id ] = Store::error_hash( $message, $line );
 	}
 
 	/**
