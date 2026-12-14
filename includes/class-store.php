@@ -532,7 +532,9 @@ final class Store {
 	 */
 	public static function manifest(): array {
 		$manifest = get_option( 'hksm_manifest' );
-		if ( ! is_array( $manifest ) ) {
+		// No compiler version: the site was never set up (the first activation loads the plugin before it creates
+		// the table), so there is nothing to read.
+		if ( ! is_array( $manifest ) && false !== get_option( 'hksm_compiler_version' ) ) {
 			// Missing or damaged (a database restore or migration without it): rebuild once rather than run nothing.
 			self::rebuild_manifest();
 			$manifest = get_option( 'hksm_manifest' );
