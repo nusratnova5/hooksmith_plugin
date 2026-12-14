@@ -133,6 +133,7 @@ final class Bulk {
 				// Best effort, as in a single delete: the rebuilt manifest no longer names the file, so it can't run.
 				Compiler::remove( $id, (string) $row['file_hash'] );
 				Assets::remove( $id );
+				Condition_Code::prune( $id, array() );
 				return true;
 		}
 	}
