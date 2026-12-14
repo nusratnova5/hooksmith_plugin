@@ -462,11 +462,13 @@ final class Runner {
 			$path = $file;
 			// Trace lines look like "#0 /path/to/file.php(12): function()", nearest the error first. Only an uncaught
 			// throwable's message carries a trace; any other fatal's message is free text and is not read for frames.
+			// The exception's own message comes first and can hold a visitor's text, shaped like a frame or a whole
+			// trace: PHP's trace is the one after the last heading.
 			$message = (string) ( $error['message'] ?? '' );
-			if ( null === $id && 0 === strpos( $message, 'Uncaught ' ) && preg_match_all( '/^#\d+ ([^\n(]+?\.php)\((\d+)\): /m', $message, $frames, PREG_SET_ORDER ) ) {
+			$trace   = 0 === strpos( $message, 'Uncaught ' ) ? strrpos( $message, "\nStack trace:\n" ) : false;
+			if ( null === $id && false !== $trace && preg_match_all( '/^#\d+ ([^\n(]+?\.php)\((\d+)\): /m', substr( $message, $trace ), $frames, PREG_SET_ORDER ) ) {
 				foreach ( $frames as $frame ) {
-					// The message before the trace can hold a visitor's text, shaped like a frame: the file must exist.
-					$id = is_file( $frame[1] ) ? self::snippet_of_file( $frame[1] ) : null;
+					$id = self::snippet_of_file( $frame[1] );
 					if ( null !== $id ) {
 						$path  = $frame[1];
 						$file  = $frame[1];
@@ -612,11 +614,19 @@ final class Runner {
 					);
 					try {
 						$buffer = self::can_buffer();
+						$level  = ob_get_level();
 						if ( $buffer ) {
 							ob_start();
 						}
 						$result = self::call( $id, $snippet, $args, true );
-						$output = $buffer ? (string) ob_get_clean() : '';
+						$output = '';
+						if ( $buffer ) {
+							// A buffer the snippet left open is part of its output; one it closed leaves nothing to take.
+							while ( ob_get_level() > $level + 1 && ob_end_flush() ) {
+								continue;
+							}
+							$output = ob_get_level() > $level ? (string) ob_get_clean() : '';
+						}
 					} finally {
 						self::$current = $previous;
 					}
@@ -827,11 +837,12 @@ final class Runner {
 	/**
 	 * Whether a buffer may be opened to catch what a snippet or condition prints. Inside an output buffer's
 	 * handler that is a fatal error nothing can catch, and what is printed there is dropped anyway. WordPress
-	 * flushes its buffers at shutdown, and filters the page in one. A handler this can't detect still ends in
-	 * that fatal, so the snippet is marked as running first: it is switched off instead of failing every request.
+	 * filters the page in one, and flushes the rest at shutdown: a buffer still open then may be running its
+	 * handler right now. A handler this can't detect still ends in that fatal, so the snippet is marked as
+	 * running first: it is switched off instead of failing every request.
 	 */
 	private static function can_buffer(): bool {
-		return ! doing_filter( 'wp_template_enhancement_output_buffer' ) && ! did_action( 'shutdown' );
+		return ! doing_filter( 'wp_template_enhancement_output_buffer' ) && ! ( did_action( 'shutdown' ) && ob_get_level() );
 	}
 
 	/**

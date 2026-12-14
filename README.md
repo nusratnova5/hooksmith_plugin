@@ -40,7 +40,7 @@ A snippet's conditions are a list of groups. It runs when **any** group matches,
 
 On the front end an archive, search or 404 page views no post. There a content rule's "is" fails and "is not" passes, so "everywhere except the Contact page" includes archives.
 
-**PHP rules** are function bodies: `return current_user_can( 'edit_posts' );`. They run each time the snippet would run, after the group's cheaper rules passed. What they print is thrown away, except while PHP's output buffers are being flushed (at shutdown, or in WordPress's page filter), where opening a buffer to catch it is not possible. They can't declare functions or classes, at most 5 per snippet and 10 KB each. An error is recorded against the snippet ("In a PHP condition (line 2): ...", where the line is one of the rule, not of the snippet's code) and a fatal or `Error` switches it off. They never run in Safe Mode. Imported snippets arrive off and are marked when they contain PHP rules.
+**PHP rules** are function bodies: `return current_user_can( 'edit_posts' );`. They run each time the snippet would run, after the group's cheaper rules passed. What they print is thrown away, except while PHP's output buffers are being flushed (in WordPress's page filter, or at shutdown while one is still open), where opening a buffer to catch it is not possible. They can't declare functions or classes, at most 5 per snippet and 10 KB each. An error is recorded against the snippet ("In a PHP condition (line 2): ...", where the line is one of the rule, not of the snippet's code) and a fatal or `Error` switches it off. They never run in Safe Mode. Imported snippets arrive off and are marked when they contain PHP rules.
 
 **Conditions are not a security check.** A snippet that handles AJAX actions, forms or other sensitive requests must still check capabilities and nonces itself.
 
@@ -131,7 +131,7 @@ On upgrade, every existing PHP snippet that returns a value at its own level and
 
 Safe Mode stops every snippet from running, without needing to log in. Turn it on in either of these ways:
 
-- **Secret link:** any URL with `?hksm_safe_mode=<key>`. The admin page shows the link with Copy and Regenerate buttons. A valid key sets an HttpOnly, SameSite=Lax cookie for one hour (an HMAC of the key, never the key), so you can browse wp-admin and fix things. A browser is then redirected to the same address without the key, so it doesn't stay in the history. It can still appear in the web server's access log: Regenerate if that matters. `?hksm_safe_mode=off` clears it. When a snippet causes a fatal error, admins also see this link on WordPress's error page (nobody else does).
+- **Secret link:** any URL with `?hksm_safe_mode=<key>`. The admin page shows the link with Copy and Regenerate buttons. A valid key sets an HttpOnly, SameSite=Lax cookie for one hour (an HMAC of the key, never the key), so you can browse wp-admin and fix things. A browser is then redirected to the same address without the key, so it doesn't stay in the history (a tool that keeps no cookies, such as `curl` without a cookie jar, needs the constant below). It can still appear in the web server's access log: Regenerate if that matters. `?hksm_safe_mode=off` clears it. When a snippet causes a fatal error, admins also see this link on WordPress's error page (nobody else does).
 - **Constant:** add `define( 'HKSM_SAFE_MODE', true );` to `wp-config.php`.
 
 Snippets also never run on Hooksmith's own admin pages, so a broken snippet can't break the editor used to fix it.

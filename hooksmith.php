@@ -56,7 +56,8 @@ require_once HKSM_DIR . 'includes/class-admin.php';
 function setup_site(): void {
 	Store::install();
 	if ( ! Revisions::install() ) {
-		delete_option( 'hksm_db_version' ); // So the next admin load tries again.
+		delete_option( 'hksm_db_version' ); // So an admin load tries again, after the wait.
+		set_transient( 'hksm_upgrade_wait', Store::DB_VERSION, HOUR_IN_SECONDS );
 	}
 	Store::rebuild_disabled_ids();
 	Compiler::ensure_dir();
@@ -290,7 +291,8 @@ function activate( $network_wide = false ): void {
  * Run setup again when the stored schema or compiled file format is behind.
  */
 function maybe_upgrade(): void {
-	if ( get_option( 'hksm_db_version' ) !== Store::DB_VERSION || get_option( 'hksm_compiler_version' ) !== Compiler::VERSION ) {
+	$schema = get_option( 'hksm_db_version' ) !== Store::DB_VERSION && get_transient( 'hksm_upgrade_wait' ) !== Store::DB_VERSION;
+	if ( $schema || get_option( 'hksm_compiler_version' ) !== Compiler::VERSION ) {
 		setup_site();
 	}
 	repair_load_order();

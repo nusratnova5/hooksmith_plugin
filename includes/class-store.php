@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 final class Store {
 
-	const DB_VERSION = '6';
+	const DB_VERSION = '7';
 
 	/**
 	 * Columns of a snippet without its code, for lists and search.
@@ -220,12 +220,15 @@ final class Store {
 			ARRAY_A
 		);
 
-		$found = array();
+		// A match only in the tags may be in the list's punctuation alone, which only such a term can hit. Other
+		// terms keep the database's answer, which also ignores accents.
+		$punctuated = false !== strpbrk( $term, '"\\[],' );
+		$found      = array();
 		foreach ( $rows ? $rows : array() as $row ) {
 			$hit = (bool) (int) $row['hit'];
 			unset( $row['hit'] );
 			$row = self::hydrate( $row );
-			if ( $hit || array_filter( $row['tags'], static fn( string $tag ): bool => false !== mb_stripos( $tag, $term ) ) ) {
+			if ( $hit || ! $punctuated || array_filter( $row['tags'], static fn( string $tag ): bool => false !== mb_stripos( $tag, $term ) ) ) {
 				$found[] = $row;
 			}
 		}
