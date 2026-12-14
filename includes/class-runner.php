@@ -465,7 +465,8 @@ final class Runner {
 			$message = (string) ( $error['message'] ?? '' );
 			if ( null === $id && 0 === strpos( $message, 'Uncaught ' ) && preg_match_all( '/^#\d+ ([^\n(]+?\.php)\((\d+)\): /m', $message, $frames, PREG_SET_ORDER ) ) {
 				foreach ( $frames as $frame ) {
-					$id = self::snippet_of_file( $frame[1] );
+					// The message before the trace can hold a visitor's text, shaped like a frame: the file must exist.
+					$id = is_file( $frame[1] ) ? self::snippet_of_file( $frame[1] ) : null;
 					if ( null !== $id ) {
 						$path  = $frame[1];
 						$file  = $frame[1];
