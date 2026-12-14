@@ -189,11 +189,9 @@ final class Snippets {
 	 * @return array<string,mixed>|\WP_Error
 	 */
 	public static function validate( array $input ) {
-		// Said plainly: the schema's answer to an empty name is its pattern.
-		foreach ( (array) ( $input['placements'] ?? array() ) as $placement ) {
-			if ( is_array( $placement ) && isset( $placement['hook'] ) && '' === $placement['hook'] ) {
-				return self::bad_param( __( 'Enter a name for the custom hook.', 'hooksmith' ) );
-			}
+		$name = self::bad_name( $input );
+		if ( $name ) {
+			return $name;
 		}
 		$args       = self::args();
 		$input      = array_intersect_key( $input, $args );
@@ -213,6 +211,37 @@ final class Snippets {
 			return self::code_too_large();
 		}
 		return self::clean( (array) rest_sanitize_value_from_schema( $input, $schema, 'snippet' ) );
+	}
+
+	/**
+	 * A hook or shortcode name the schema would refuse, said plainly: its own answer is the pattern. Null when
+	 * the names are fine; anything that isn't a string is left to the schema.
+	 *
+	 * @param array<string,mixed> $input Input holding `placements`.
+	 */
+	private static function bad_name( array $input ): ?\WP_Error {
+		$properties = self::args()['placements']['items']['properties'];
+		$messages   = array(
+			/* translators: %s: hook name as typed. */
+			'hook'      => __( '"%s" can\'t be a hook name. Use letters, numbers and _ - / . only, with no spaces.', 'hooksmith' ),
+			/* translators: %s: shortcode name as typed. */
+			'shortcode' => __( '"%s" can\'t be a shortcode name. Use lowercase letters, numbers, _ and - only.', 'hooksmith' ),
+		);
+		foreach ( (array) ( $input['placements'] ?? array() ) as $placement ) {
+			if ( ! is_array( $placement ) ) {
+				continue;
+			}
+			if ( isset( $placement['hook'] ) && '' === $placement['hook'] ) {
+				return self::bad_param( __( 'Enter a name for the custom hook.', 'hooksmith' ) );
+			}
+			foreach ( $messages as $key => $message ) {
+				$value = $placement[ $key ] ?? null;
+				if ( is_string( $value ) && ! preg_match( '#' . $properties[ $key ]['pattern'] . '#u', $value ) ) {
+					return self::bad_param( sprintf( $message, $value ) );
+				}
+			}
+		}
+		return null;
 	}
 
 	/**
@@ -872,7 +901,11 @@ final class Snippets {
 			'properties' => $properties,
 		);
 
-		$item  = array_intersect_key( $item, $properties );
+		$item = array_intersect_key( $item, $properties );
+		$name = self::bad_name( $item );
+		if ( $name ) {
+			return $name;
+		}
 		$valid = rest_validate_value_from_schema( $item, $schema, 'snippet' );
 		if ( is_wp_error( $valid ) ) {
 			return $valid;
