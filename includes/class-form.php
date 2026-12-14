@@ -314,9 +314,7 @@ final class Form {
 			wp_admin_notice( esc_html( $note ), array( 'type' => 'warning' ) );
 		}
 		if ( '' !== (string) $row['error_message'] ) {
-			/* translators: 1: line number, 2: error message. */
-			$text = sprintf( __( 'Last error (line %1$d): %2$s', 'hooksmith' ), (int) $row['error_line'], $row['error_message'] );
-			wp_admin_notice( esc_html( $text ) . ' ' . $link( 'clear_error', __( 'Clear error', 'hooksmith' ) ), array( 'type' => 'error' ) );
+			wp_admin_notice( esc_html( Snippets::last_error( $row ) ) . ' ' . $link( 'clear_error', __( 'Clear error', 'hooksmith' ) ), array( 'type' => 'error' ) );
 		}
 		echo '<p class="hksm-actions">';
 		echo $link( 'duplicate', __( 'Duplicate', 'hooksmith' ) ) . ' | '; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped in $link.

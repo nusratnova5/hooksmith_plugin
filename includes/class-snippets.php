@@ -113,6 +113,20 @@ final class Snippets {
 	}
 
 	/**
+	 * A snippet's stored error as the list and editor show it. Line 0 is an error with no line in the snippet's code.
+	 *
+	 * @param array<string,mixed> $row Row with error_message and error_line.
+	 */
+	public static function last_error( array $row ): string {
+		$line = (int) $row['error_line'];
+		return $line
+			/* translators: 1: line number, 2: error message. */
+			? sprintf( __( 'Last error (line %1$d): %2$s', 'hooksmith' ), $line, $row['error_message'] )
+			/* translators: %s: error message. */
+			: sprintf( __( 'Last error: %s', 'hooksmith' ), $row['error_message'] );
+	}
+
+	/**
 	 * The text of a snippet's review notes. Unknown codes are skipped.
 	 *
 	 * @param array<string,mixed> $snippet A prepared snippet (see prepare()).

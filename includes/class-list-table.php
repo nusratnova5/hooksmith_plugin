@@ -254,14 +254,7 @@ final class List_Table extends \WP_List_Table {
 			$out .= '<p class="hksm-note">' . esc_html( $note ) . '</p>';
 		}
 		if ( '' !== (string) $item['error_message'] ) {
-			$out .= '<p class="hksm-error">' . esc_html(
-				sprintf(
-					/* translators: 1: line number, 2: error message. */
-					__( 'Last error (line %1$d): %2$s', 'hooksmith' ),
-					(int) $item['error_line'],
-					$item['error_message']
-				)
-			) . '</p>';
+			$out .= '<p class="hksm-error">' . esc_html( Snippets::last_error( $item ) ) . '</p>';
 		}
 
 		// The links carry the view and filters, so the list comes back as it was.

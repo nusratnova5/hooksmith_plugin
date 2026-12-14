@@ -40,7 +40,7 @@ A snippet's conditions are a list of groups. It runs when **any** group matches,
 
 On the front end an archive, search or 404 page views no post. There a content rule's "is" fails and "is not" passes, so "everywhere except the Contact page" includes archives.
 
-**PHP rules** are function bodies: `return current_user_can( 'edit_posts' );`. They run each time the snippet would run, after the group's cheaper rules passed. What they print is thrown away, except while PHP's output buffers are being flushed (at shutdown, or in WordPress's page filter), where opening a buffer to catch it is not possible. They can't declare functions or classes, at most 5 per snippet and 10 KB each. An error is recorded against the snippet ("In a PHP condition: ...") and a fatal or `Error` switches it off. They never run in Safe Mode. Imported snippets arrive off and are marked when they contain PHP rules.
+**PHP rules** are function bodies: `return current_user_can( 'edit_posts' );`. They run each time the snippet would run, after the group's cheaper rules passed. What they print is thrown away, except while PHP's output buffers are being flushed (at shutdown, or in WordPress's page filter), where opening a buffer to catch it is not possible. They can't declare functions or classes, at most 5 per snippet and 10 KB each. An error is recorded against the snippet ("In a PHP condition (line 2): ...", where the line is one of the rule, not of the snippet's code) and a fatal or `Error` switches it off. They never run in Safe Mode. Imported snippets arrive off and are marked when they contain PHP rules.
 
 **Conditions are not a security check.** A snippet that handles AJAX actions, forms or other sensitive requests must still check capabilities and nonces itself.
 

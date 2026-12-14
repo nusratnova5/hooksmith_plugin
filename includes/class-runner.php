@@ -295,14 +295,15 @@ final class Runner {
 		$path    = self::$current['path'];
 		$active  = true;
 		$before  = null;
-		$prefix  = self::prefix();
-		$handler = static function ( int $errno, string $errstr, string $errfile = '', int $errline = 0 ) use ( $id, $path, $prefix, &$active, &$before ) {
+		$asked   = null !== $file;
+		$handler = static function ( int $errno, string $errstr, string $errfile = '', int $errline = 0 ) use ( $id, $path, $asked, &$active, &$before ) {
 			try {
 				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting, WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Read only: respects @ and the site's setting.
 				if ( $active && ( self::WARNINGS & $errno ) && ( error_reporting() & $errno ) && ! isset( self::$warned[ $id ] ) ) { // @phpstan-ignore booleanAnd.leftAlwaysTrue ($active is cleared by reference when the call ends.)
 					$line = self::warning_line( $path, $errno, $errfile, $errline );
 					if ( null !== $line ) {
-						self::warn( $id, $prefix . self::label( $errno ) . ': ' . $errstr, $line );
+						list( $message, $line ) = self::located( $asked, self::label( $errno ) . ': ' . $errstr, $line );
+						self::warn( $id, $message, $line );
 					}
 				}
 			} catch ( \Throwable $e ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Recording must never break the page.
@@ -436,8 +437,12 @@ final class Runner {
 		}
 		self::$fatal_handled = true;
 
-		$line = self::same_file( $path, $file ) ? Compiler::editor_line( $fline ) : 0;
-		if ( ! Store::record_error( $id, (string) ( $error['message'] ?? '' ), $line, true ) ) {
+		list( $message, $line ) = self::located(
+			! empty( self::$current['condition'] ),
+			(string) ( $error['message'] ?? '' ),
+			self::same_file( $path, $file ) ? Compiler::editor_line( $fline ) : 0
+		);
+		if ( ! Store::record_error( $id, $message, $line, true ) ) {
 			Store::rebuild_manifest(); // Nothing new to write; the manifest may still list the snippet.
 		}
 		return $id;
@@ -835,7 +840,7 @@ final class Runner {
 				$written = Condition_Code::write( $id, $code );
 				if ( is_wp_error( $written ) ) {
 					$disable = ! in_array( $written->get_error_code(), array( 'hksm_write_failed', 'hksm_missing_extension' ), true );
-					Store::record_error( $id, self::prefix() . $written->get_error_message(), 0, $disable );
+					Store::record_error( $id, self::located( true, $written->get_error_message(), 0 )[0], 0, $disable );
 					return false;
 				}
 				self::mark_restored( $id );
@@ -847,10 +852,23 @@ final class Runner {
 	}
 
 	/**
-	 * What messages raised by the running code start with.
+	 * The message and line to store for an error. The stored line is one of the snippet's code, so a PHP
+	 * condition's line goes into its message and 0 is stored.
+	 *
+	 * @param bool   $condition Whether a PHP condition raised it.
+	 * @param string $message   PHP's message.
+	 * @param int    $line      Line in the code that raised it, or 0.
+	 * @return array{0:string,1:int}
 	 */
-	private static function prefix(): string {
-		return empty( self::$current['condition'] ) ? '' : __( 'In a PHP condition:', 'hooksmith' ) . ' ';
+	private static function located( bool $condition, string $message, int $line ): array {
+		if ( ! $condition ) {
+			return array( $message, $line );
+		}
+		$where = $line
+			/* translators: %d: line number in the condition. */
+			? sprintf( __( 'In a PHP condition (line %d):', 'hooksmith' ), $line )
+			: __( 'In a PHP condition:', 'hooksmith' );
+		return array( $where . ' ' . $message, 0 );
 	}
 
 	/**
@@ -923,13 +941,6 @@ final class Runner {
 	 * @param \Throwable $e  What was thrown.
 	 */
 	private static function fail( int $id, \Throwable $e ): void {
-		$message = self::prefix() . $e->getMessage();
-		$key     = $id . '|' . $message;
-		if ( isset( self::$reported[ $key ] ) ) {
-			return;
-		}
-		self::$reported[ $key ] = true;
-
 		$path = ( self::$current['id'] ?? null ) === $id ? self::$current['path'] : ( self::$paths[ $id ] ?? '' );
 		$line = 0;
 		if ( self::same_file( $path, $e->getFile() ) ) {
@@ -942,6 +953,14 @@ final class Runner {
 				}
 			}
 		}
+
+		list( $message, $line ) = self::located( ! empty( self::$current['condition'] ), $e->getMessage(), $line );
+
+		$key = $id . '|' . $message;
+		if ( isset( self::$reported[ $key ] ) ) {
+			return;
+		}
+		self::$reported[ $key ] = true;
 
 		$disable = $e instanceof \Error;
 		if ( ! $disable && self::seen( $id, $message, $line ) ) {
