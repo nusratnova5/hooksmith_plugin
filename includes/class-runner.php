@@ -159,11 +159,19 @@ final class Runner {
 	}
 
 	/**
-	 * Verified condition closures, by "id-hash".
+	 * Verified conditions, by "id-hash": the closure and the file it came from.
 	 *
-	 * @var array<string,\Closure>
+	 * @var array<string,array{0:\Closure,1:string}>
 	 */
 	private static $conditions = array();
+
+	/**
+	 * Site each loaded snippet came from: its condition files and its row are there, whatever site is current
+	 * when a hook fires.
+	 *
+	 * @var array<int,int>
+	 */
+	private static $sites = array();
 
 	/**
 	 * Snippets whose PHP condition is running, so one that leads back to itself answers no.
@@ -184,7 +192,8 @@ final class Runner {
 			$id   = (int) $entry['id'];
 			$type = (string) $entry['type'];
 
-			self::$errs[ $id ] = (string) ( $entry['err'] ?? '' );
+			self::$errs[ $id ]  = (string) ( $entry['err'] ?? '' );
+			self::$sites[ $id ] = get_current_blog_id();
 
 			$payload = self::load( $id, Compiler::path( Compiler::filename( $id, (string) $entry['hash'] ) ), (string) $entry['hash'] );
 			if ( null === $payload ) {
@@ -515,6 +524,7 @@ final class Runner {
 		self::$current       = null;
 		self::$paths         = array();
 		self::$conditions    = array();
+		self::$sites         = array();
 		self::$asking        = array();
 		self::$reported      = array();
 		self::$disabled      = array();
@@ -721,23 +731,52 @@ final class Runner {
 			return false;
 		}
 		self::$asking[ $id ] = true;
-		ob_start();
+		// Inside an output buffer's handler, opening another buffer is a fatal error nothing can catch, and what is
+		// printed there is dropped anyway. WordPress flushes its buffers at shutdown, and filters the page in one.
+		$buffer = ! doing_filter( 'wp_template_enhancement_output_buffer' ) && ! did_action( 'shutdown' );
+		if ( $buffer ) {
+			ob_start();
+		}
 		$level = ob_get_level();
 		try {
-			$code = self::$conditions[ "$id-$hash" ] ?? self::load_condition( $id, $hash );
-			if ( null === $code ) {
+			$loaded = self::$conditions[ "$id-$hash" ] ?? self::load_from_site( $id, $hash );
+			if ( null === $loaded ) {
 				return false;
 			}
-			self::$conditions[ "$id-$hash" ] = $code;
+			self::$conditions[ "$id-$hash" ] = $loaded;
 
-			$answer = self::call( $id, $code, array(), false, Compiler::path( Condition_Code::filename( $id, $hash ) ) );
+			$answer = self::call( $id, $loaded[0], array(), false, $loaded[1] );
 			// A "yield" makes the function return a generator, which would always read as yes.
 			return ! $answer instanceof \Generator && (bool) $answer;
 		} finally {
-			while ( ob_get_level() >= $level && ob_end_clean() ) {
+			while ( $buffer && ob_get_level() >= $level && ob_end_clean() ) {
 				continue; // Buffers the condition opened and left, then ours.
 			}
 			unset( self::$asking[ $id ] );
+		}
+	}
+
+	/**
+	 * Load a condition from the site its snippet was loaded from. Its code then runs on the current site, as
+	 * the snippet's own does.
+	 *
+	 * @param int    $id   Snippet id.
+	 * @param string $hash Expected sha256.
+	 * @return array{0:\Closure,1:string}|null
+	 */
+	private static function load_from_site( int $id, string $hash ): ?array {
+		$site     = self::$sites[ $id ] ?? get_current_blog_id();
+		$switched = is_multisite() && get_current_blog_id() !== $site;
+		if ( $switched ) {
+			switch_to_blog( $site );
+		}
+		try {
+			$code = self::load_condition( $id, $hash );
+			return $code ? array( $code, Compiler::path( Condition_Code::filename( $id, $hash ) ) ) : null;
+		} finally {
+			if ( $switched ) {
+				restore_current_blog();
+			}
 		}
 	}
 
