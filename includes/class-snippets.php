@@ -264,6 +264,7 @@ final class Snippets {
 		Store::delete( $row['id'] );
 		Compiler::remove( $row['id'], (string) $row['file_hash'] );
 		Assets::remove( $row['id'] );
+		Condition_Code::prune( $row['id'], array() );
 		Store::rebuild_manifest();
 		return true;
 	}
@@ -538,8 +539,22 @@ final class Snippets {
 				return $compiled;
 			}
 			Store::update( $id, array( 'file_hash' => $compiled['hash'] ) );
+			$written = Condition_Code::write_all( $id, $data['conditions'] );
+			if ( is_wp_error( $written ) ) {
+				Store::delete( $id );
+				Compiler::remove( $id, $compiled['hash'] );
+				Condition_Code::prune( $id, array() );
+				return $written;
+			}
 		} else {
 			$id = (int) $existing['id'];
+			// Before the row and manifest name them, so a concurrent request never meets a missing file.
+			if ( $data['conditions'] !== $existing['conditions'] ) {
+				$written = Condition_Code::write_all( $id, $data['conditions'] );
+				if ( is_wp_error( $written ) ) {
+					return $written;
+				}
+			}
 			if ( $data['code'] !== $existing['code'] || $data['type'] !== $existing['type'] ) {
 				$compiled = Compiler::compile( $id, $data['type'], $data['code'] );
 				if ( is_wp_error( $compiled ) ) {
@@ -563,6 +578,9 @@ final class Snippets {
 			if ( $existing && isset( $data['file_hash'] ) && $data['file_hash'] !== $existing['file_hash'] ) {
 				Compiler::remove( $id, (string) $existing['file_hash'] );
 			}
+		}
+		if ( $existing && $data['conditions'] !== $existing['conditions'] ) {
+			Condition_Code::prune( $id, $data['conditions'] );
 		}
 		$row = Store::get( $id );
 		if ( ! $row ) {

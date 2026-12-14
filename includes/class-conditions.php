@@ -92,7 +92,8 @@ final class Conditions {
 			return self::bad( __( 'At most 10 condition groups.', 'hooksmith' ) );
 		}
 		$out = array();
-		foreach ( $groups as $group ) {
+		$php = 0;
+		foreach ( $groups as $g => $group ) {
 			if ( ! is_array( $group ) || ! array_is_list( $group ) || ! $group ) {
 				return self::bad( __( 'A condition group needs at least one rule.', 'hooksmith' ) );
 			}
@@ -100,11 +101,14 @@ final class Conditions {
 				return self::bad( __( 'At most 10 rules in a group.', 'hooksmith' ) );
 			}
 			$rules = array();
-			foreach ( $group as $rule ) {
+			foreach ( $group as $i => $rule ) {
 				$type = is_array( $rule ) && is_string( $rule['r'] ?? null ) ? $rule['r'] : '';
 				$rule = Rules::normalize( '' === $type ? array() : $rule, self::values( $stored, $type ) );
 				if ( is_wp_error( $rule ) ) {
-					return $rule;
+					return 'php' === $type ? self::locate( $rule, $g + 1, $i + 1 ) : $rule;
+				}
+				if ( 'php' === $type && ++$php > Condition_Code::MAX_RULES ) {
+					return self::bad( __( 'At most 5 PHP code rules.', 'hooksmith' ) );
 				}
 				$rules[] = $rule;
 			}
@@ -114,7 +118,27 @@ final class Conditions {
 	}
 
 	/**
-	 * Every stored list value of one rule type, across all groups.
+	 * A PHP rule's error, naming the rule it is in. Its line is one of the condition, not of the snippet's code,
+	 * so it goes in the message and not in the data the editor jumps to.
+	 *
+	 * @param \WP_Error $error Error.
+	 * @param int       $group Group number, from 1.
+	 * @param int       $rule  Rule number in the group, from 1.
+	 */
+	private static function locate( \WP_Error $error, int $group, int $rule ): \WP_Error {
+		$data = (array) $error->get_error_data();
+		$line = (int) ( $data['line'] ?? 0 );
+		unset( $data['line'] );
+		$where = $line
+			/* translators: 1: group number, 2: rule number, 3: line number. */
+			? sprintf( __( 'PHP condition (group %1$d, rule %2$d, line %3$d)', 'hooksmith' ), $group, $rule, $line )
+			/* translators: 1: group number, 2: rule number. */
+			: sprintf( __( 'PHP condition (group %1$d, rule %2$d)', 'hooksmith' ), $group, $rule );
+		return new \WP_Error( $error->get_error_code(), $where . ': ' . $error->get_error_message(), $data );
+	}
+
+	/**
+	 * Every stored value of one rule type, across all groups.
 	 *
 	 * @param array<string,mixed> $conditions Conditions.
 	 * @param string              $type       Rule type.
@@ -124,8 +148,9 @@ final class Conditions {
 		$out = array();
 		foreach ( (array) ( $conditions['groups'] ?? array() ) as $group ) {
 			foreach ( (array) $group as $rule ) {
-				if ( ( $rule['r'] ?? '' ) === $type && is_array( $rule['v'] ?? null ) ) {
-					$out = array_merge( $out, array_values( $rule['v'] ) );
+				if ( ( $rule['r'] ?? '' ) === $type ) {
+					$value = $rule['v'] ?? null;
+					$out   = array_merge( $out, is_array( $value ) ? array_values( $value ) : array( $value ) );
 				}
 			}
 		}
@@ -345,14 +370,15 @@ final class Conditions {
 	 * Whether a snippet's conditions match the current request. Anything that can't be checked yet doesn't
 	 * match. Reads memory only.
 	 *
-	 * @param array<string,mixed>|null $c Compact conditions from the manifest.
+	 * @param array<string,mixed>|null $c   Compact conditions from the manifest.
+	 * @param callable|null            $php Runs a PHP rule's file, given its hash. Without it such a rule is unknown.
 	 */
-	public static function matches( ?array $c ): bool {
+	public static function matches( ?array $c, ?callable $php = null ): bool {
 		if ( null === $c ) {
 			return true;
 		}
 		if ( isset( $c['g'] ) ) {
-			return self::matches_groups( $c['g'] );
+			return self::matches_groups( $c['g'], $php );
 		}
 		// A manifest written before the upgrade, met before it is rebuilt.
 		$group = array();
@@ -370,18 +396,19 @@ final class Conditions {
 				);
 			}
 		}
-		return ! $group || self::matches_groups( array( $group ) );
+		return ! $group || self::matches_groups( array( $group ), $php );
 	}
 
 	/**
 	 * Whether any group matches. A group matches when every one of its rules answers yes.
 	 *
 	 * @param array<int,array<int,array<string,mixed>>> $groups Manifest groups.
+	 * @param callable|null                             $php    Runs a PHP rule's file.
 	 */
-	public static function matches_groups( array $groups ): bool {
+	public static function matches_groups( array $groups, ?callable $php = null ): bool {
 		foreach ( $groups as $group ) {
 			foreach ( $group as $rule ) {
-				if ( true !== self::answer( $rule ) ) {
+				if ( true !== self::answer( $rule, $php ) ) {
 					continue 2;
 				}
 			}
@@ -397,9 +424,10 @@ final class Conditions {
 	 * excluding something that isn't here must not mean running everywhere.
 	 *
 	 * @param array<string,mixed> $rule Manifest rule.
+	 * @param callable|null       $php  Runs a PHP rule's file.
 	 */
-	private static function answer( array $rule ): ?bool {
-		$is = Rules::evaluate( $rule );
+	private static function answer( array $rule, ?callable $php ): ?bool {
+		$is = Rules::evaluate( $rule, $php );
 		if ( null === $is || 'not' !== ( $rule['op'] ?? 'is' ) ) {
 			return $is;
 		}

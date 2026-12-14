@@ -46,6 +46,7 @@ require_once HKSM_DIR . 'includes/class-review.php';
 require_once HKSM_DIR . 'includes/class-revisions.php';
 require_once HKSM_DIR . 'includes/class-conditions.php';
 require_once HKSM_DIR . 'includes/class-rules.php';
+require_once HKSM_DIR . 'includes/class-condition-code.php';
 require_once HKSM_DIR . 'includes/class-conditions-box.php';
 require_once HKSM_DIR . 'includes/class-admin.php';
 

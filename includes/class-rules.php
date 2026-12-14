@@ -33,6 +33,7 @@ final class Rules {
 		'device'    => array( 'is' ),
 		'time'      => array( 'is', 'not' ),
 		'day'       => array( 'is', 'not' ),
+		'php'       => array( 'is' ),
 	);
 
 	/**
@@ -169,6 +170,12 @@ final class Rules {
 				'numeric' => true,
 				'varies'  => true,
 			),
+			'php'       => array(
+				'label'  => __( 'PHP code', 'hooksmith' ),
+				'ops'    => self::OPS['php'],
+				'input'  => 'code',
+				'varies' => true,
+			),
 		);
 	}
 
@@ -295,6 +302,23 @@ final class Rules {
 					/* translators: %s: role name. */
 					__( "Role %s doesn't exist.", 'hooksmith' )
 				);
+				break;
+			case 'php':
+				if ( ! is_string( $value ) || '' === trim( $value ) ) {
+					return Conditions::bad( __( 'Write the PHP condition, or remove the PHP code rule.', 'hooksmith' ) );
+				}
+				if ( strlen( $value ) > Condition_Code::MAX_BYTES ) {
+					return Conditions::bad( __( 'A PHP condition can be at most 10 KB.', 'hooksmith' ) );
+				}
+				if ( ! mb_check_encoding( $value, 'UTF-8' ) ) {
+					return Conditions::bad( __( 'A PHP condition must be valid UTF-8 text.', 'hooksmith' ) );
+				}
+				if ( ! in_array( $value, $kept, true ) ) {
+					$checked = Condition_Code::check( $value );
+					if ( is_wp_error( $checked ) ) {
+						return $checked;
+					}
+				}
 				break;
 			case 'device':
 				if ( 'mobile' !== $value && 'desktop' !== $value ) {
@@ -545,6 +569,10 @@ final class Rules {
 	 * @return array<string,mixed>
 	 */
 	public static function compact( array $rule ): array {
+		if ( 'php' === $rule['r'] ) {
+			$rule['v'] = is_string( $rule['v'] ) ? Condition_Code::hash( $rule['v'] ) : '';
+			return $rule;
+		}
 		if ( ! is_array( $rule['v'] ) || in_array( $rule['r'], array( 'url', 'time', 'day' ), true ) ) {
 			return $rule;
 		}
@@ -700,8 +728,12 @@ final class Rules {
 	 * The "is" answer of a manifest rule. Reads memory only.
 	 *
 	 * @param array<string,mixed> $rule { r, op, v }.
+	 *
+	 * A PHP rule is answered by $php, which gets the hash of its file.
+	 *
+	 * @param callable|null $php Runs a PHP rule file.
 	 */
-	public static function evaluate( array $rule ): ?bool {
+	public static function evaluate( array $rule, ?callable $php = null ): ?bool {
 		$value = $rule['v'] ?? null;
 		switch ( $rule['r'] ?? '' ) {
 			case 'where':
@@ -752,6 +784,8 @@ final class Rules {
 				return did_action( 'set_current_user' ) ? in_array( wp_get_current_user()->ID, (array) $value, true ) : null;
 			case 'role':
 				return did_action( 'set_current_user' ) ? (bool) array_intersect( (array) wp_get_current_user()->roles, (array) $value ) : null;
+			case 'php':
+				return $php && is_string( $value ) && '' !== $value ? (bool) $php( $value ) : null;
 			case 'device':
 				return 'mobile' === $value || 'desktop' === $value ? wp_is_mobile() === ( 'mobile' === $value ) : null;
 			case 'day':

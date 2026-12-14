@@ -150,8 +150,28 @@ final class Compiler {
 			return $content;
 		}
 
-		$hash = hash( 'sha256', $content );
-		$file = self::filename( $id, $hash );
+		$hash    = hash( 'sha256', $content );
+		$file    = self::filename( $id, $hash );
+		$written = self::write( $file, $type, $content );
+		if ( is_wp_error( $written ) ) {
+			return $written;
+		}
+
+		return array(
+			'file' => $file,
+			'hash' => $hash,
+		);
+	}
+
+	/**
+	 * Write a built file into the storage directory: a temp file, checked, then renamed into place.
+	 *
+	 * @param string $file    File name.
+	 * @param string $type    php|css|js|html.
+	 * @param string $content Built file content.
+	 * @return true|\WP_Error
+	 */
+	public static function write( string $file, string $type, string $content ) {
 		// Its own temp name: concurrent requests can restore the same file (after a migration, say), and must not
 		// write over each other's half-checked file. random_bytes() because a restore can run before pluggable.php.
 		$tmp = self::path( $file ) . '.' . bin2hex( random_bytes( 6 ) ) . '.tmp';
@@ -166,11 +186,44 @@ final class Compiler {
 		}
 		self::invalidate( $tmp );
 		self::invalidate( self::path( $file ) );
+		return true;
+	}
 
-		return array(
-			'file' => $file,
-			'hash' => $hash,
-		);
+	/**
+	 * Syntax-check built PHP without keeping a file.
+	 *
+	 * @param string $content Built file content.
+	 * @return true|\WP_Error
+	 */
+	public static function syntax_check( string $content ) {
+		$tmp     = self::path( 'check-' . wp_generate_password( 12, false ) . '.php.tmp' );
+		$written = self::write_checked( $tmp, 'php', $content );
+		self::discard( $tmp );
+		return is_wp_error( $written ) ? $written : true;
+	}
+
+	/**
+	 * A condition's code, ready to sit inside its function. Declarations are refused: a condition runs any number
+	 * of times, and declaring a name twice is a fatal error.
+	 *
+	 * @param string $code The code as typed.
+	 * @return string|\WP_Error
+	 */
+	public static function condition_body( string $code ) {
+		$scan = self::scan( self::normalize( $code ) );
+		if ( is_wp_error( $scan ) ) {
+			return $scan;
+		}
+		if ( $scan['declared'] ) {
+			$first = $scan['declared'][0];
+			return self::code_error(
+				'hksm_condition_declares',
+				/* translators: 1: function or class name, 2: line number. */
+				sprintf( __( 'A PHP condition can\'t declare functions or classes ("%1$s", line %2$d).', 'hooksmith' ), $first['name'], $first['line'] ),
+				$first['line']
+			);
+		}
+		return $scan['code'] . ( $scan['html_end'] ? '<?php' : '' );
 	}
 
 	/**
@@ -247,13 +300,7 @@ final class Compiler {
 		if ( is_wp_error( $content ) ) {
 			return $content;
 		}
-		if ( 'php' !== $type ) {
-			return true;
-		}
-		$tmp     = self::path( 'check-' . wp_generate_password( 12, false ) . '.php.tmp' );
-		$written = self::write_checked( $tmp, $type, $content );
-		self::discard( $tmp );
-		return is_wp_error( $written ) ? $written : true;
+		return 'php' === $type ? self::syntax_check( $content ) : true;
 	}
 
 	/**
@@ -871,7 +918,7 @@ final class Compiler {
 	 *
 	 * @param string $path Absolute path.
 	 */
-	private static function discard( string $path ): void {
+	public static function discard( string $path ): void {
 		if ( file_exists( $path ) ) {
 			wp_delete_file( $path );
 		}

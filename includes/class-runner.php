@@ -29,7 +29,7 @@ final class Runner {
 	/**
 	 * Snippet being called right now.
 	 *
-	 * @var array{id:int,path:string,shortcode:bool}|null
+	 * @var array{id:int,path:string,shortcode:bool,condition?:bool}|null
 	 */
 	private static $current = null;
 
@@ -159,6 +159,20 @@ final class Runner {
 	}
 
 	/**
+	 * Verified condition closures, by "id-hash".
+	 *
+	 * @var array<string,\Closure>
+	 */
+	private static $conditions = array();
+
+	/**
+	 * Snippets whose PHP condition is running, so one that leads back to itself answers no.
+	 *
+	 * @var array<int,bool>
+	 */
+	private static $asking = array();
+
+	/**
 	 * Verify, load and attach every snippet in the manifest.
 	 *
 	 * @param array<int,array<string,mixed>> $manifest Manifest entries.
@@ -250,17 +264,19 @@ final class Runner {
 	 * @param \Closure         $snippet   Compiled snippet.
 	 * @param array<int,mixed> $args      Hook or shortcode arguments.
 	 * @param bool             $shortcode Whether a shortcode is calling it.
+	 * @param string|null      $file      Compiled file of a PHP condition; null runs the snippet's own.
 	 * @return mixed What the snippet returned; null when it threw or is switched off.
 	 */
-	public static function call( int $id, \Closure $snippet, array $args, bool $shortcode = false ) {
+	public static function call( int $id, \Closure $snippet, array $args, bool $shortcode = false, ?string $file = null ) {
 		if ( isset( self::$disabled[ $id ] ) ) {
 			return null;
 		}
 		$previous      = self::$current;
 		self::$current = array(
 			'id'        => $id,
-			'path'      => self::$paths[ $id ] ?? '',
+			'path'      => $file ?? self::$paths[ $id ] ?? '',
 			'shortcode' => $shortcode,
+			'condition' => null !== $file,
 		);
 
 		// Warnings raised while the snippet runs are recorded against it. Every error, of any type, then goes to the
@@ -270,13 +286,14 @@ final class Runner {
 		$path    = self::$current['path'];
 		$active  = true;
 		$before  = null;
-		$handler = static function ( int $errno, string $errstr, string $errfile = '', int $errline = 0 ) use ( $id, $path, &$active, &$before ) {
+		$prefix  = self::prefix();
+		$handler = static function ( int $errno, string $errstr, string $errfile = '', int $errline = 0 ) use ( $id, $path, $prefix, &$active, &$before ) {
 			try {
 				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting, WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Read only: respects @ and the site's setting.
 				if ( $active && ( self::WARNINGS & $errno ) && ( error_reporting() & $errno ) && ! isset( self::$warned[ $id ] ) ) { // @phpstan-ignore booleanAnd.leftAlwaysTrue ($active is cleared by reference when the call ends.)
 					$line = self::warning_line( $path, $errno, $errfile, $errline );
 					if ( null !== $line ) {
-						self::warn( $id, self::label( $errno ) . ': ' . $errstr, $line );
+						self::warn( $id, $prefix . self::label( $errno ) . ': ' . $errstr, $line );
 					}
 				}
 			} catch ( \Throwable $e ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Recording must never break the page.
@@ -497,6 +514,8 @@ final class Runner {
 		Conditions::reset();
 		self::$current       = null;
 		self::$paths         = array();
+		self::$conditions    = array();
+		self::$asking        = array();
 		self::$reported      = array();
 		self::$disabled      = array();
 		self::$errs          = array();
@@ -681,10 +700,120 @@ final class Runner {
 			return true;
 		}
 		try {
-			return Conditions::matches( $cond );
+			$matched = Conditions::matches( $cond, static fn( string $hash ): bool => self::condition( $id, $hash ) );
+			// A condition that just switched the snippet off stops it, whatever another group answers.
+			return $matched && ! isset( self::$disabled[ $id ] );
 		} catch ( \Throwable $e ) {
 			self::warn( $id, __( "Its conditions couldn't be checked; it didn't run.", 'hooksmith' ), 0 );
 			return false;
+		}
+	}
+
+	/**
+	 * Run a PHP condition. Its file is checked by hash first, what it prints is thrown away, and errors are
+	 * recorded against the snippet.
+	 *
+	 * @param int    $id   Snippet id.
+	 * @param string $hash sha256 of the condition file.
+	 */
+	public static function condition( int $id, string $hash ): bool {
+		if ( '' === $hash || isset( self::$asking[ $id ] ) || isset( self::$disabled[ $id ] ) ) {
+			return false;
+		}
+		self::$asking[ $id ] = true;
+		ob_start();
+		$level = ob_get_level();
+		try {
+			$code = self::$conditions[ "$id-$hash" ] ?? self::load_condition( $id, $hash );
+			if ( null === $code ) {
+				return false;
+			}
+			self::$conditions[ "$id-$hash" ] = $code;
+
+			$answer = self::call( $id, $code, array(), false, Compiler::path( Condition_Code::filename( $id, $hash ) ) );
+			// A "yield" makes the function return a generator, which would always read as yes.
+			return ! $answer instanceof \Generator && (bool) $answer;
+		} finally {
+			while ( ob_get_level() >= $level && ob_end_clean() ) {
+				continue; // Buffers the condition opened and left, then ours.
+			}
+			unset( self::$asking[ $id ] );
+		}
+	}
+
+	/**
+	 * Verify (restoring if needed) and include a condition file.
+	 *
+	 * @param int    $id   Snippet id.
+	 * @param string $hash Expected sha256.
+	 */
+	private static function load_condition( int $id, string $hash ): ?\Closure {
+		$path          = Compiler::path( Condition_Code::filename( $id, $hash ) );
+		$previous      = self::$current;
+		self::$current = array(
+			'id'        => $id,
+			'path'      => $path,
+			'shortcode' => false,
+			'condition' => true,
+		);
+		try {
+			if ( ( ! is_file( $path ) || hash_file( 'sha256', $path ) !== $hash ) && ! self::restore_condition( $id, $hash ) ) {
+				return null;
+			}
+			$code = include $path;
+			return $code instanceof \Closure ? $code : null;
+		} catch ( \Throwable $e ) {
+			self::fail( $id, $e );
+			return null;
+		} finally {
+			self::$current = $previous;
+		}
+	}
+
+	/**
+	 * Write a missing or modified condition file again from the database.
+	 *
+	 * @param int    $id   Snippet id.
+	 * @param string $hash Hash the manifest expected.
+	 */
+	private static function restore_condition( int $id, string $hash ): bool {
+		$row = Store::get( $id );
+		if ( $row && $row['enabled'] ) {
+			foreach ( Condition_Code::codes( $row['conditions'] ) as $code ) {
+				if ( Condition_Code::hash( $code ) !== $hash ) {
+					continue;
+				}
+				$written = Condition_Code::write( $id, $code );
+				if ( is_wp_error( $written ) ) {
+					$disable = ! in_array( $written->get_error_code(), array( 'hksm_write_failed', 'hksm_missing_extension' ), true );
+					Store::record_error( $id, self::prefix() . $written->get_error_message(), 0, $disable );
+					return false;
+				}
+				self::mark_restored( $id );
+				return true;
+			}
+		}
+		Store::rebuild_manifest(); // The manifest is behind the table.
+		return false;
+	}
+
+	/**
+	 * What messages raised by the running code start with.
+	 */
+	private static function prefix(): string {
+		return empty( self::$current['condition'] ) ? '' : __( 'In a PHP condition:', 'hooksmith' ) . ' ';
+	}
+
+	/**
+	 * Remember that a file was written again, for the admin notice.
+	 *
+	 * @param int $id Snippet id.
+	 */
+	private static function mark_restored( int $id ): void {
+		$restored = (array) get_option( 'hksm_restored', array() );
+		if ( ! in_array( $id, $restored, true ) ) {
+			$restored[] = $id;
+			update_option( 'hksm_restored', $restored, false );
 		}
 	}
 
@@ -733,11 +862,7 @@ final class Runner {
 			Store::rebuild_manifest();
 		}
 
-		$restored = (array) get_option( 'hksm_restored', array() );
-		if ( ! in_array( $id, $restored, true ) ) {
-			$restored[] = $id;
-			update_option( 'hksm_restored', $restored, false );
-		}
+		self::mark_restored( $id );
 
 		return Compiler::path( $result['file'] );
 	}
@@ -749,14 +874,14 @@ final class Runner {
 	 * @param \Throwable $e  What was thrown.
 	 */
 	private static function fail( int $id, \Throwable $e ): void {
-		$message = $e->getMessage();
+		$message = self::prefix() . $e->getMessage();
 		$key     = $id . '|' . $message;
 		if ( isset( self::$reported[ $key ] ) ) {
 			return;
 		}
 		self::$reported[ $key ] = true;
 
-		$path = self::$paths[ $id ] ?? '';
+		$path = ( self::$current['id'] ?? null ) === $id ? self::$current['path'] : ( self::$paths[ $id ] ?? '' );
 		$line = 0;
 		if ( self::same_file( $path, $e->getFile() ) ) {
 			$line = Compiler::editor_line( $e->getLine() );
@@ -798,7 +923,7 @@ final class Runner {
 	 * @param string $file Path from an error.
 	 */
 	private static function snippet_of_file( string $file ): ?int {
-		if ( '' === $file || ! preg_match( '/^(\d+)-[0-9a-f]{12}\.php$/', basename( $file ), $m ) ) {
+		if ( '' === $file || ! preg_match( '/^c?(\d+)-[0-9a-f]{12}\.php$/', basename( $file ), $m ) ) {
 			return null;
 		}
 		$dir = realpath( Compiler::dir() );
