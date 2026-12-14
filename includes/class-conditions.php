@@ -280,48 +280,51 @@ final class Conditions {
 		if ( null === $c ) {
 			return true;
 		}
-		if ( isset( $c['w'] ) ) {
-			if ( defined( 'WP_CLI' ) && WP_CLI ) {
-				return false;
-			}
-			// admin-ajax.php counts as both: front-end forms and dashboard features share it.
-			$here = 'admin' === $c['w'] ? is_admin() : ( ! is_admin() || wp_doing_ajax() );
-			if ( ! $here ) {
-				return false;
-			}
-		}
-		if ( isset( $c['u'] ) ) {
-			// Never make WordPress identify the visitor early: other plugins' logins must get their say first.
-			if ( ! did_action( 'set_current_user' ) || is_user_logged_in() !== ( 'in' === $c['u'] ) ) {
-				return false;
+		$group = array();
+		foreach ( array( 'w' => 'where', 'u' => 'login', 'r' => 'url', 'p' => 'page' ) as $key => $type ) {
+			if ( array_key_exists( $key, $c ) ) {
+				$group[] = array(
+					'r'  => $type,
+					'op' => 'is',
+					'v'  => $c[ $key ],
+				);
 			}
 		}
-		if ( array_key_exists( 'r', $c ) ) {
-			$path = self::request_path();
-			if ( null === $path ) {
-				return false;
-			}
-			$hit = false;
-			foreach ( $c['r'] as $rule ) {
-				if ( self::rule_matches( $rule, $path ) ) {
-					$hit = true;
-					break;
+		// Keys that are all unknown to this code give an empty group, which matches as it always did.
+		return ! $group || self::matches_groups( array( $group ) );
+	}
+
+	/**
+	 * Whether any group matches. A group matches when every one of its rules answers yes.
+	 *
+	 * @param array<int,array<int,array<string,mixed>>> $groups Manifest groups.
+	 */
+	public static function matches_groups( array $groups ): bool {
+		foreach ( $groups as $group ) {
+			foreach ( $group as $rule ) {
+				if ( true !== self::answer( $rule ) ) {
+					continue 2;
 				}
 			}
-			if ( ! $hit ) {
-				return false;
+			if ( $group ) {
+				return true;
 			}
 		}
-		if ( array_key_exists( 'p', $c ) ) {
-			if ( ! did_action( 'wp' ) || is_admin() ) {
-				return false;
-			}
-			$viewed = get_queried_object();
-			if ( ! $viewed instanceof \WP_Post || ! in_array( $viewed->ID, $c['p'], true ) ) {
-				return false;
-			}
+		return false;
+	}
+
+	/**
+	 * A rule's answer with its operator applied. "is not" with a value that wasn't found on this site is unknown:
+	 * excluding something that isn't here must not mean running everywhere.
+	 *
+	 * @param array<string,mixed> $rule Manifest rule.
+	 */
+	private static function answer( array $rule ): ?bool {
+		$is = Rules::evaluate( $rule );
+		if ( null === $is || 'not' !== ( $rule['op'] ?? 'is' ) ) {
+			return $is;
 		}
-		return true;
+		return empty( $rule['m'] ) ? ! $is : null;
 	}
 
 	/**
